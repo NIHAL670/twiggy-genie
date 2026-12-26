@@ -141,7 +141,8 @@ The third was found outside the 40 samples, which all use plain wording such as 
 | Original app, up to commit `8593423` | ChatGPT / Codex | Helped build the service, Genie, web app, tests and documentation | [Verification record](PROGRESS.md), CI and hosted checks |
 | [PR #1](https://github.com/NIHAL670/twiggy-genie/pull/1) | Claude Code | Tested the live site, then fixed dish search, budget changes, and Hinglish order status and cart clearing | Tests that failed on the old code, 40 evals, live check |
 | [PR #2](https://github.com/NIHAL670/twiggy-genie/pull/2) | Claude Code | Kept the chat across reloads, showed dish names and enlarged phone buttons | Browser tests that failed on the old code, live check |
-| Chat understanding and this README update | Claude Code | Reviewed the project against the judging checklist, widened allergy, diet, budget and multi-dish understanding, added test logins and these sections | Tests that failed on the old code, 40 evals, browser tests |
+| [PR #3](https://github.com/NIHAL670/twiggy-genie/pull/3) | Claude Code | Reviewed the project against the judging checklist, widened allergy, diet, budget and multi-dish understanding, added test logins and these sections | Tests that failed on the old code, 40 evals, browser tests |
+| Early login fix | Claude Code | Stopped a login made while the page was still starting from being replaced by a guest session | Browser test that failed on the old code |
 
 Nihal Yadav chose what to fix and approved each merge. Claude Code wrote the code, tests and text for its rows, and its commits name it as co-author. The live app itself calls no AI service.
 

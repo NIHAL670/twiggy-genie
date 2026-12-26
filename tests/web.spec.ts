@@ -157,6 +157,31 @@ test("a published demo login works from the account menu", async ({ page }) => {
     page.getByText("Log out · nonveg@demo.twiggy.test"),
   ).toBeVisible();
 });
+test("logging in before the guest session is ready keeps the login", async ({
+  page,
+}) => {
+  let release = () => {};
+  const slow = new Promise<void>((done) => (release = done));
+  await page.route("**/api/guest", async (route) => {
+    await slow;
+    await route.continue();
+  });
+  await page.goto("/");
+  await page.getByLabel("Account").click();
+  await page.getByLabel("Email").fill("nonveg@demo.twiggy.test");
+  await page.getByLabel("Password").fill("twiggy-demo-nonveg");
+  await page.getByRole("button", { name: "Log in" }).click();
+  // Long enough for a login that does not wait to finish first.
+  await page.waitForTimeout(1000);
+  release();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await page.reload();
+  await expect(page.locator(".location")).toContainText("Mumbai");
+  await page.getByLabel("Account").click();
+  await expect(
+    page.getByText("Log out · nonveg@demo.twiggy.test"),
+  ).toBeVisible();
+});
 for (const width of [320, 360, 375, 768]) {
   test("touch targets fit a " + width + "px screen", async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

@@ -163,7 +163,8 @@ function App() {
   const [events, setEvents] = useState<Record<string, string>>({});
   const bottom = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
-    panel = useRef<HTMLDialogElement>(null);
+    panel = useRef<HTMLDialogElement>(null),
+    started = useRef<Promise<void>>(undefined);
   const p = account?.profile ?? starter,
     count = cart?.items.reduce((n, i) => n + i.quantity, 0) || 0;
   async function load(guest = false) {
@@ -184,7 +185,7 @@ function App() {
     }
   }
   useEffect(() => {
-    void load(true);
+    started.current = load(true);
   }, []);
   useEffect(() => {
     if (!account) return;
@@ -311,6 +312,9 @@ function App() {
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
+    // The first visit creates a guest session. If it finished after a login,
+    // its cookie would replace the account's and sign the person out.
+    await started.current;
     setErr("");
     try {
       if (modal === "profile") {
