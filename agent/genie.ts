@@ -1,0 +1,174 @@
+import {randomUUID} from 'node:crypto'
+import type {Cart,Dish,Input,Name,Output,Profile,Limits,Order,Search} from '../server/contract'
+import {connect,Rejected} from './client'
+import {yes,no,slots,cuisines} from './interpret'
+import {mode,plan,type Usage} from './model'
+export type State={pending?:{id:string,step:string,proof?:string,expires:string},limits?:Limits,search?:Search,options?:Dish[],quantity?:number,last?:string,switchTo?:string}
+export type Turn={id:string,text:string,step?:string}
+export type Reply={kind:string,text:string,cart?:Cart,choices?:Dish[],approval?:{step:string,second:boolean,expires:string},order?:Order,usage?:Usage,mode:string,trace:{name:string,ms:number,ok:boolean}[]}
+export async function converse(config:{endpoint:string,bearer:string,profile:Profile,state:State,turn:Turn,emit:(event:unknown)=>void}):Promise<Reply>{
+ const {state,turn,emit,profile}=config
+ const {t,s,l,qty,unknown}=slots(turn.text)
+ const trace:Reply['trace']=[]
+ let cart:Cart|undefined,usage:Usage|undefined
+ const reply=(kind:string,text:string,extra:Partial<Reply>={}):Reply=>({kind,text,trace,cart,usage,mode:mode(),...extra})
+ const ask=(text:string)=>reply('clarify',text)
+ const client=await connect(config.endpoint,config.bearer)
+ async function call<N extends Name>(name:N,args:Input<N>):Promise<Output<N>>{
+ if(trace.length>=12)throw Error('Tool limit')
+ emit({type:'tool',name})
+ const start=performance.now()
+ let ok=false
+ try{const result=await client.call(name,args);ok=true;return result}
+ finally{
+ const event={name,ok,ms:Math.round(performance.now()-start)}
+ trace.push(event);emit({type:'result',...event})
+ }
+ }
+ const approve=(text:string)=>{
+ const pending=state.pending!
+ return reply('preview',text,{approval:{step:pending.step,second:!!pending.proof,expires:pending.expires}})
+ }
+ async function preview(){
+ if(!cart?.items.length)return ask('Your cart is empty. What should I find?')
+ const p=await call('preview_order',{expected_version:cart.version})
+ state.pending={step:randomUUID(),id:p.confirmation_id!,expires:p.expires_at!}
+ const lines=p.items.map(i=>i.quantity+' × '+i.name).join(', ')
+ return approve(`${lines} from ${p.items[0].restaurant_name}. About ${p.eta_minutes} min to ${p.destination}. ${p.requires_reconfirmation?'Above ₹2,000, I’ll ask twice. ':''}Place this order for ₹${p.total}?`)
+ }
+ async function update(data:Input<'add_to_cart'>){
+ cart=await call('add_to_cart',{...data,expected_version:cart!.version,idempotency_key:turn.id})
+ state.options=[];state.quantity=undefined
+ if(!cart.items.length){state.limits={};state.search={};return reply('removed','Your cart is empty.')}
+ return preview()
+ }
+ try{
+ const view=await call('view_cart',{include_usual:/usual|repeat|same as last/.test(t)})
+ const {usual,...basket}=view
+ cart=basket
+ if(yes.test(t)){
+ const pending=state.pending
+ if(!pending||turn.step&&turn.step!==pending.step)return ask('There’s no matching approval waiting. Would you like to review the cart?')
+ const result=await call('place_order',{confirmation_id:pending.id,challenge_id:pending.proof})
+ if(result.code==='RECONFIRM_REQUIRED'){
+ state.pending={...pending,step:randomUUID(),proof:result.challenge_id}
+ return approve(`This order is above ₹2,000. Confirm ₹${result.total} once more to place it?`)
+ }
+ if(!result.order)throw Error('Placement unavailable')
+ delete state.pending;state.options=[];state.last=result.order_id;state.limits={};state.search={}
+ cart=await call('view_cart',{})
+ return reply('placed',`Order placed for ₹${result.order.receipt.total}. I’ll keep you updated here.`,{order:result.order})
+ }
+ if(state.pending){
+ await call('preview_order',{revoke:true});delete state.pending
+ }
+ if(no.test(t)){delete state.switchTo;return reply('declined','No order placed. Your cart is still here.')}
+ if(unknown)return reply('blocked','The menu cannot verify that restriction. Please check directly with the restaurant before ordering.')
+ if(/\b(track|status|where is|cancel order|cancel my order)\b/.test(t)){
+ const order_id=t.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/)?.[0]||state.last
+ const order=t.includes('cancel')?await call('cancel_order',{order_id:order_id||(await call('track_order',{})).order_id}):await call('track_order',{order_id})
+ return reply('status',`Your order is ${order.status.toLowerCase().replaceAll('_',' ')}.`,{order})
+ }
+ if(/^(review|checkout|check out|preview|place order|order now|review cart|place my order)$/.test(t))return await preview()
+ if(/^(view |show |show my )?cart$/.test(t))return reply('cart',cart.items.length?`Your cart comes to ₹${cart.total}.`:'Your cart is empty.')
+ if(/usual|repeat|same as last/.test(t)){
+ if(!profile.memory||!usual)return ask('I don’t have a saved delivered order yet. What are you in the mood for?')
+ const options:Dish[]=[]
+ for(const line of usual.items.slice(0,4)){
+ const menu=await call('get_menu',{restaurant_id:line.restaurant_id})
+ const item=menu.dishes.find(x=>x.id===line.id&&x.eligible)
+ if(item)options.push(item)
+ }
+ state.options=options
+ return reply('suggest',options.length?'These favourites still match your profile. Which one would you like?':'Your previous dishes are unavailable with this profile.',{choices:options})
+ }
+ const prior=state.limits??{}
+ const diets=['jain','veg','eggetarian','nonveg'] as const
+ const stricter=(a?:number,b?:number)=>a==null?b:b==null?a:Math.min(a,b)
+ const limits=state.limits={diet:diets.find(d=>d===prior.diet||d===l.diet),allergens:[...new Set([...(prior.allergens||[]),...(l.allergens||[])])],max_total:stricter(prior.max_total,l.max_total),max_eta_minutes:stricter(prior.max_eta_minutes,l.max_eta_minutes)}
+ const explicit=t.match(/\bd\d{4}\b/)?.[0].toUpperCase()
+ const targets=cart.items.filter(i=>explicit?i.id===explicit:!s.query||i.name.toLowerCase().includes(s.query))
+ const target=targets.length===1?targets[0]:cart.items.length===1&&!explicit?cart.items[0]:undefined
+ if(/\b(remove|delete|hatao)\b/.test(t)){
+ if(!target)return ask('Which item should I remove?')
+ return await update({dish_id:target.id,operation:'remove'})
+ }
+ const edit=/\b(make (it|that)|change (it|quantity)|set quantity|do kar do|do kardo|ek kar do|quantity|double it)\b/.test(t)
+ if(edit){
+ if(!target)return ask('Which item should I change?')
+ const count=t.includes('double')?target.quantity*2:qty
+ if(!count)return ask('What quantity would you like?')
+ return await update({dish_id:target.id,quantity:count,operation:'set',constraints:limits})
+ }
+ if(/\b(swap|replace|less spicy|milder|mirchi kam)\b/.test(t)){
+ if(!target||!cart.restaurant_id)return ask('Which item should I swap?')
+ const menu=await call('get_menu',{restaurant_id:cart.restaurant_id})
+ const mild=/less spicy|milder|mirchi kam/.test(t)
+ const desired=t.split(/ for | with /).slice(1).join(' ')
+ const query=slots(desired).s.query
+ const candidates=menu.dishes.filter(i=>i.eligible&&!cart!.items.some(x=>x.id===i.id)&&(!mild||i.spice_level<target.spice_level)&&(!query||i.name.toLowerCase().includes(query)))
+ const similar=(d:Dish)=>Number(/paneer/i.test(d.name)&&/paneer/i.test(target.name))
+ candidates.sort((a,b)=>similar(b)-similar(a)||b.rating-a.rating)
+ if(!candidates.length||!mild&&!query)return ask('I can’t find an exact replacement. Which dish would you prefer?')
+ return await update({operation:'swap',replace_dish_id:target.id,dish_id:candidates[0].id,constraints:limits})
+ }
+ const ordinal=t.match(/\b(first|second|third|last)\b/)?.[1]
+ const choice=ordinal?state.options?.[ordinal==='last'?state.options.length-1:['first','second','third'].indexOf(ordinal)]:undefined
+ if(/^(switch restaurant|switch and replace)$/.test(t)&&state.switchTo){
+ const id=state.switchTo;delete state.switchTo
+ return await update({dish_id:id,quantity:state.quantity,operation:'switch',constraints:limits})
+ }
+ if(explicit||choice||(/^(order it|add it|that one|order this)$/.test(t)&&state.options?.length)){
+ const id=explicit||choice?.id||state.options![0].id
+ if(!/add|order|buy|choose|select|kar do/.test(t)&&!choice)return ask('Should I add '+id+' to your cart?')
+ const chosen=state.options?.find(i=>i.id===id)
+ if(chosen&&cart.restaurant_id&&cart.restaurant_id!==chosen.restaurant_id){state.switchTo=id;return ask('This is another restaurant. Say “switch restaurant” to replace your current cart?')}
+ return await update({dish_id:id,quantity:qty??state.quantity??1,constraints:limits})
+ }
+ emit({type:'planning',mode:mode()})
+ const model=await plan(turn.text)
+ usage=model?.usage
+ const parsed=model?.args
+ const meal=/\b(lunch|dinner|breakfast|snack|meal|food|khana|kuch|anything|recommend)\b/.test(t)
+ if(parsed&&!s.query&&!s.cuisine&&!s.restaurant_name&&!meal&&Object.keys(s).length===0&&Object.keys(l).length===0){
+ const query=parsed.query.toLowerCase().trim()
+ if(parsed.tool==='search_restaurants'&&query&&t.includes(query)&&!/nice|something|anything|good|food|whatever/.test(query))s.query=query
+ const genre=cuisines.find(c=>c.toLowerCase()===parsed.cuisine.toLowerCase()&&t.includes(c.toLowerCase()))
+ if(genre)s.cuisine=genre
+ }
+ if(!Object.keys(s).length&&!Object.keys(l).length&&!meal)return ask('Would you prefer something spicy or mild?')
+ const quantity=qty??1
+ const search:Search={...s,...limits,quantity,limit:6}
+ state.search=search;state.quantity=quantity
+ const action=/\b(order|add|buy|get me|send me|mangao|mangwa|chahiye|laga do|la do)\b/.test(t)||!!s.query&&!!qty&&!/\b(show|suggest|recommend|find|browse)\b/.test(t)
+ let dishes:Dish[]
+ if(s.restaurant_id&&!s.query&&!s.cuisine&&!s.min_spice&&s.max_spice==null&&!Object.keys(l).length&&!action){
+ dishes=(await call('get_menu',{restaurant_id:s.restaurant_id})).dishes.filter(i=>i.eligible).slice(0,6)
+ }else dishes=(await call('search_restaurants',search)).dishes
+ if(!dishes.length){
+ state.options=[]
+ if(s.restaurant_name||s.restaurant_id)return ask('I couldn’t match an available restaurant by that name in '+profile.city+'. Which restaurant did you mean?')
+ const reason=[...profile.allergens,...(limits.allergens||[])].find(a=>/egg|soy|shellfish|tree_nut|peanut/.test(a))
+ const subject=s.query||s.cuisine||'meal'
+ const notice=`No eligible ${subject} found in ${profile.city}${reason?' with your '+reason.replace('_',' ')+' restriction':''}.`
+ if(quantity>1){
+ const alternatives=await call('search_restaurants',{...limits,query:s.query?.split(' ')[0],limit:1})
+ const alt=alternatives.dishes[0]
+ const cost=alt?alt.price*quantity:0
+ const max=stricter(profile.budget??undefined,limits.max_total)
+ return ask(notice+(alt?` An alternative, ${quantity} × ${alt.name}, costs ₹${cost}${max!=null&&cost>max?', over your ₹'+max+' budget':''}.${cost>2000?' Above ₹2,000 I need two confirmations.':''}`:'')+' Should I find a different meal?')
+ }
+ const alternative=(await call('search_restaurants',{...limits,limit:1})).dishes
+ state.options=alternative
+ return reply('alternative',notice+(alternative.length?' Would you like this alternative instead?':' Would you like to change the search?'),{choices:alternative})
+ }
+ state.options=dishes.slice(0,3)
+ if(!action)return reply('suggest','Here are my top picks for '+profile.city+'. Which would you like?',{choices:state.options})
+ const best=dishes[0]
+ if(cart.restaurant_id&&best.restaurant_id!==cart.restaurant_id){state.switchTo=best.id;return ask(`${best.name} is from a different restaurant. Say “switch restaurant” to replace your cart?`)}
+ return await update({dish_id:best.id,quantity,constraints:limits})
+ }catch(error){
+ if(error instanceof Rejected){delete state.pending;return reply('blocked',error.message+(error.code==='BUDGET_EXCEEDED'?' Should I find a cheaper option?':''))}
+ throw error
+ }finally{await client.close()}
+}
