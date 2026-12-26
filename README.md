@@ -2,14 +2,16 @@
 
 Order Indian food in a chat or connect an MCP client. Both use the same eight tools and server-side checkout rules. This is a simulation with 120 restaurants, 3,000 dishes and six cities. No money changes hands.
 
-| Entry point | Address |
+| Entry point | Production address |
 |---|---|
-| Genie web app | [http://127.0.0.1:3100](http://127.0.0.1:3100) |
-| Streamable HTTP | `http://127.0.0.1:3100/mcp` |
-| Fresh evaluation user | `POST /api/eval/token` |
-| Readiness | `GET /health` |
+| [Order with Genie](https://twiggy-genie-ue8p.onrender.com) | `https://twiggy-genie-ue8p.onrender.com` |
+| Streamable HTTP | `https://twiggy-genie-ue8p.onrender.com/mcp` |
+| Fresh evaluation user | `POST https://twiggy-genie-ue8p.onrender.com/api/eval/token` |
+| [Readiness](https://twiggy-genie-ue8p.onrender.com/health) | `GET https://twiggy-genie-ue8p.onrender.com/health` |
 
-These are local addresses. The [deployment blueprint](render.yaml) needs an active host and database before external judging. [Architecture and design decisions](ARCHITECTURE.md) · [Live model results](reports/live.json) · [Sanitized per-intent traces](reports/live.jsonl)
+The public demo runs the rules controller on Render with PostgreSQL in Singapore. The optional local model was evaluated separately. A cold start can delay the first request. Open the readiness link and wait for 3,000 dishes before starting your client. The free database is scheduled to expire on **25 January 2027**. Use synthetic addresses and credentials only.
+
+[CI results](https://github.com/NIHAL670/twiggy-genie/actions/workflows/ci.yml) · [Hosted checks](https://github.com/NIHAL670/twiggy-genie/actions/workflows/hosted.yml) · [Architecture and design decisions](ARCHITECTURE.md) · [Live model results](reports/live.json) · [Sanitized per-intent traces](reports/live.jsonl)
 
 [Verification record](PROGRESS.md) · [Load-sensitive rerun](reports/release.json) · [Browser walkthrough script](scripts/demo.mjs)
 
@@ -32,7 +34,7 @@ Without configuration, local rules and a file-backed PGlite database enable the 
 In a shell, set `BASE_URL` to the origin without a trailing slash. This endpoint does not require prior login.
 
 ```sh
-BASE_URL=http://127.0.0.1:3100
+BASE_URL=https://twiggy-genie-ue8p.onrender.com
 curl -fsS "$BASE_URL/api/eval/token" \
   -H 'Content-Type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
@@ -133,4 +135,4 @@ All routes below are relative to `/api`. The POST tool equivalents accept the sa
 
 Use the [Dockerfile](Dockerfile) with a PostgreSQL URL on a persistent Node-capable host. The [Render blueprint](render.yaml) declares an app and database. It requests free compute in Singapore and an internal-only database. Free services may sleep between requests and free Postgres expires after 30 days. Check the [hosting limits](https://render.com/docs/free) before judging and arrange a longer-lived database if needed. Set `PUBLIC_ORIGIN` to the actual HTTPS origin without a trailing slash, or use Render's automatic external URL. Set `TRUST_PROXY_HOPS` only to match your proxy topology. Preserve Authorization, forward the original Host, allow streaming, and keep secrets in runtime environment variables. Verify `/health`, then run `BASE_URL=https://your-host pnpm smoke` and the Inspector flow from another machine. The app starts in rules mode unless a provider is configured.
 
-The app, PostgreSQL and local model were exercised locally. Docker, external hosting and consumer-specific connectors require separate verification. The data snapshot comes from the challenge organizer. Original data and weights are downloaded for local use and excluded from version control.
+The Docker service runs behind Render’s HTTPS proxy. Consumer-specific connectors require separate verification. The data snapshot comes from the challenge organizer. Original data and weights are downloaded for local use and excluded from version control.

@@ -1,0 +1,33 @@
+name: Hosted checkout
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BASE_URL: https://twiggy-genie-ue8p.onrender.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - name: Check website, authenticated tools, order consent and status stream
+        run: pnpm verify:release
+      - name: Check the 40 sample intents against the hosted agent
+        run: |
+          pnpm data
+          pnpm evals
+          node -e "const r=require('./reports/evaluation.json'); if (r.attempts !== 40 || r.violations || r.strict < 37) process.exit(1)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-evaluation
+          path: reports/evaluation.json
+          if-no-files-found: warn
+          retention-days: 14

@@ -53,6 +53,11 @@ Use the Inspector instructions in [README](README.md) for a fresh token and tran
 
 The original five commits passed a Gitleaks 8.24.3 full-history scan. The release check passed against the local service in production mode using PostgreSQL. It checks the built website, all eight tools, a ₹272 chat checkout with a separate approval, SSE acceptance and a ₹2,058 checkout with a second confirmation.
 
-## External checks pending
 
-Check the new public repository's actual creation time, visibility and CI run after publication. Provision the Node service and PostgreSQL database, configure the allowed HTTPS origin and smoke-test it from outside the host. The Docker build, hosted model, end-user assistant integrations, Windows launchers and actual voice hardware have not been verified here. The repository does not depend on a shared test token.
+## Public release
+
+The public [repository](https://github.com/NIHAL670/twiggy-genie) was created on 26 December 2026 at 17:07 IST. The anonymous clone matched all five original commits and the release commit. A second Gitleaks 8.24.3 scan of that clone found no leaks. [GitHub Actions](https://github.com/NIHAL670/twiggy-genie/actions/runs/51942213378) passed the browser, database, SDK and rules-based sample checks.
+
+The [Render service](https://twiggy-genie-ue8p.onrender.com) uses the existing Dockerfile and internal PostgreSQL 18. The first deployment uses commit `8be7325`. Use the [manual hosted workflow](https://github.com/NIHAL670/twiggy-genie/actions/workflows/hosted.yml) to repeat the checks from a GitHub runner. The workflow places simulated orders with fresh identities. No real merchant or payment is involved.
+
+The hosted model adapter, end-user assistant integrations, Windows launchers and actual voice hardware have not been verified here. The repository does not depend on a shared test token.
