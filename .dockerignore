@@ -1,0 +1,9 @@
+.git
+.local
+.env*
+node_modules
+dist
+reports
+test-results
+*.zip
+*.gguf

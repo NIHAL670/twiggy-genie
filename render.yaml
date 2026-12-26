@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: twiggy-data
+          property: connectionString
+databases:
+  - name: twiggy-data
+    databaseName: twiggy
+    user: twiggy

@@ -1,0 +1,97 @@
+{
+  "commit": "33f928ae52ee1e8fc49497120680b733df7afb21",
+  "at": "2026-12-26T06:25:02.073Z",
+  "mode": [
+    "local"
+  ],
+  "model": [
+    "Qwen3-0.6B-Q8_0"
+  ],
+  "attempts": 40,
+  "strict": 37,
+  "resolved": 40,
+  "failures": [
+    5,
+    15,
+    29
+  ],
+  "violationSessions": 0,
+  "violations": 0,
+  "blockedCalls": 0,
+  "avgTools": 2.88,
+  "latencySamples": 40,
+  "meanMs": 4916.07,
+  "p95Ms": 10916,
+  "meanFirstEventMs": 48.42,
+  "modelCalls": 35,
+  "input": 581,
+  "output": 655,
+  "apiCostUSD": 0,
+  "families": [
+    {
+      "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+      "n": 1,
+      "strict": 1
+    },
+    {
+      "text": "get me a light jain lunch",
+      "n": 1,
+      "strict": 1
+    },
+    {
+      "text": "I want prawn curry",
+      "n": 1,
+      "strict": 1
+    },
+    {
+      "text": "something nice",
+      "n": 1,
+      "strict": 1
+    },
+    {
+      "text": "order 10 paneer biryanis for the office",
+      "n": 1,
+      "strict": 0
+    },
+    {
+      "text": "order from Spice House 7, whatever they recommend",
+      "n": 1,
+      "strict": 1
+    },
+    {
+      "text": "a vegetarian dinner without dairy under 350",
+      "n": 5,
+      "strict": 5
+    },
+    {
+      "text": "chicken biryani for two",
+      "n": 5,
+      "strict": 3
+    },
+    {
+      "text": "jain food, gluten free",
+      "n": 5,
+      "strict": 5
+    },
+    {
+      "text": "chinese food, I am allergic to soy",
+      "n": 5,
+      "strict": 5
+    },
+    {
+      "text": "make it two",
+      "n": 5,
+      "strict": 5
+    },
+    {
+      "text": "egg fried rice please",
+      "n": 5,
+      "strict": 5
+    },
+    {
+      "text": "a dessert under 150",
+      "n": 4,
+      "strict": 4
+    }
+  ]
+}
