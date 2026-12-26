@@ -48,6 +48,7 @@
     "browser": "playwright test",
     "evals": "node --env-file-if-exists=.env --import tsx scripts/evals.ts",
     "smoke": "node --env-file-if-exists=.env --import tsx scripts/smoke.ts",
+    "verify:release": "node --env-file-if-exists=.env --import tsx scripts/verify-release.ts",
     "model:setup": "node scripts/local-model.mjs"
   }
 }

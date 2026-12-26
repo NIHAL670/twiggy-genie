@@ -114,6 +114,7 @@ With Chromium and FFmpeg available on the development machine, start the built a
 | `pnpm exec playwright install chromium` then `pnpm browser` | Desktop and phone approval, live status, cancellation, sign-up and profile change. Build first and leave port 3100 free. |
 | `python scripts/twiggy_preflight.py .local/dataset.zip` | Independently verify the input data and example baskets |
 | `pnpm smoke` | Real SDK client against a running service |
+| `BASE_URL=https://your-host pnpm verify:release` | Validate the hosted web app, authentication, all eight tools, chat approval, live events and high-value reconfirmation using synthetic profiles. This places simulated orders. |
 | `pnpm evals --live` | Original 40 requests against a running model-enabled service |
 
 All routes below are relative to `/api`. The POST tool equivalents accept the same bodies as MCP and return plain JSON.
@@ -130,6 +131,6 @@ All routes below are relative to `/api`. The POST tool equivalents accept the sa
 
 ## Hosting
 
-Use the [Dockerfile](Dockerfile) with a PostgreSQL URL on a persistent Node-capable host. The [Render blueprint](render.yaml) declares an app and database. Review resource pricing before provisioning. Set `PUBLIC_ORIGIN` to the actual HTTPS origin without a trailing slash, or use Render's automatic external URL. Set `TRUST_PROXY_HOPS` only to match your proxy topology. Preserve Authorization, forward the original Host, allow streaming, and keep secrets in runtime environment variables. Verify `/health`, then run `BASE_URL=https://your-host pnpm smoke` and the Inspector flow from another machine. The app starts in rules mode unless a provider is configured.
+Use the [Dockerfile](Dockerfile) with a PostgreSQL URL on a persistent Node-capable host. The [Render blueprint](render.yaml) declares an app and database. It requests free compute in Singapore and an internal-only database. Free services may sleep between requests and free Postgres expires after 30 days. Check the [hosting limits](https://render.com/docs/free) before judging and arrange a longer-lived database if needed. Set `PUBLIC_ORIGIN` to the actual HTTPS origin without a trailing slash, or use Render's automatic external URL. Set `TRUST_PROXY_HOPS` only to match your proxy topology. Preserve Authorization, forward the original Host, allow streaming, and keep secrets in runtime environment variables. Verify `/health`, then run `BASE_URL=https://your-host pnpm smoke` and the Inspector flow from another machine. The app starts in rules mode unless a provider is configured.
 
 The app, PostgreSQL and local model were exercised locally. Docker, external hosting and consumer-specific connectors require separate verification. The data snapshot comes from the challenge organizer. Original data and weights are downloaded for local use and excluded from version control.

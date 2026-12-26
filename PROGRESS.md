@@ -49,6 +49,10 @@ Use the Inspector instructions in [README](README.md) for a fresh token and tran
 - A cheaper follow-up previously lost the minimum spice level. The same search constraints are now reused. The opening regression requires a clarification when two qualifying portions cannot fit.
 - CPU contention in a subsequent model run caused timeouts. The controller now returns a retry message with the trace accumulated before the provider failure. The outage test checks the cart and order history. This improves error handling. Model throughput still depends on the host.
 
+## Release checks
+
+The original five commits passed a Gitleaks 8.24.3 full-history scan. The release check passed against the local service in production mode using PostgreSQL. It checks the built website, all eight tools, a ₹272 chat checkout with a separate approval, SSE acceptance and a ₹2,058 checkout with a second confirmation.
+
 ## External checks pending
 
 Check the new public repository's actual creation time, visibility and CI run after publication. Provision the Node service and PostgreSQL database, configure the allowed HTTPS origin and smoke-test it from outside the host. The Docker build, hosted model, end-user assistant integrations, Windows launchers and actual voice hardware have not been verified here. The repository does not depend on a shared test token.
