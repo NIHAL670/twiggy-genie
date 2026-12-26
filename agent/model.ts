@@ -2,6 +2,7 @@ import {z} from 'zod'
 import {pathToFileURL} from 'node:url'
 import {resolve} from 'node:path'
 const proposal=z.object({tool:z.enum(['search_restaurants','get_menu','view_cart','clarify']),query:z.string().max(100),cuisine:z.string().max(50)})
+const localInstruction='Route food to search_restaurants. Choose cuisine only if explicitly asked, else None. Vague request: clarify. Cart: view_cart. /no_think'
 const instruction='Call plan_food_request to select a read-only food tool. Extract only the dish name in query, no constraints, adjectives, quantities or city. For a general meal return empty query. Cuisine is empty or South Indian, North Indian, Biryani, Desserts, Seafood, Street Food, Chinese, Healthy. Use clarify for no food preference. Never buy. /no_think'
 export type Usage={model:string,input:number|null,output:number|null}
 export const mode=()=>process.env.GGUF_PATH?'local':process.env.LLM_MODEL?'hosted':'rules'
@@ -12,14 +13,14 @@ async function loadModel(){
  const model=await llama.loadModel({modelPath:resolve(process.env.GGUF_PATH!)})
  const context=await model.createContext({contextSize:2048,threads:4})
  const sequence=context.getSequence()
- const session=new LlamaChatSession({contextSequence:sequence,systemPrompt:instruction})
- const grammar=await llama.createGrammarForJsonSchema({type:'object',properties:{tool:{enum:proposal.shape.tool.options},query:{type:'string'},cuisine:{type:'string'}}})
+ const session=new LlamaChatSession({contextSequence:sequence,systemPrompt:localInstruction})
+ const grammar=await llama.createGrammarForJsonSchema({type:'object',properties:{tool:{enum:proposal.shape.tool.options},cuisine:{enum:['None','South Indian','North Indian','Biryani','Desserts','Seafood','Street Food','Chinese','Healthy']}}})
  return async (text:string)=>{
  session.resetChatHistory()
  const old=sequence.tokenMeter.getState()
- const reply=await session.prompt(text+' /no_think',{grammar,maxTokens:110,temperature:0,signal:AbortSignal.timeout(40000)})
+ const reply=await session.prompt(text+' /no_think',{grammar,maxTokens:54,temperature:0,signal:AbortSignal.timeout(40000)})
  const usage=sequence.tokenMeter.diff(old)
- return {args:proposal.parse(JSON.parse(reply)),usage:{model:process.env.MODEL_LABEL||'local GGUF',input:usage.usedInputTokens as number,output:usage.usedOutputTokens as number}}
+ return {args:proposal.parse({query:"",...JSON.parse(reply)}),usage:{model:process.env.MODEL_LABEL||'local GGUF',input:usage.usedInputTokens as number,output:usage.usedOutputTokens as number}}
  }
 }
 let model:ReturnType<typeof loadModel>|undefined
