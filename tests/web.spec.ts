@@ -144,6 +144,19 @@ test("a saved chat is never shown to another account or a new guest", async ({
   await expect(start).toBeEnabled();
   await expect(page.locator(".user")).toHaveCount(0);
 });
+test("a published demo login works from the account menu", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Account").click();
+  await page.getByLabel("Email").fill("nonveg@demo.twiggy.test");
+  await page.getByLabel("Password").fill("twiggy-demo-nonveg");
+  await page.getByRole("button", { name: "Log in" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await expect(page.locator(".location")).toContainText("Mumbai");
+  await page.getByLabel("Account").click();
+  await expect(
+    page.getByText("Log out · nonveg@demo.twiggy.test"),
+  ).toBeVisible();
+});
 for (const width of [320, 360, 375, 768]) {
   test("touch targets fit a " + width + "px screen", async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });

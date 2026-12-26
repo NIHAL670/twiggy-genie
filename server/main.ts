@@ -1,10 +1,12 @@
 import { open, sql } from "./database";
 import { build } from "./app";
 import { seed } from "../scripts/setup";
+import { demoAccounts } from "./demo";
 const db = await open();
 await db.migrate();
 const [count] = await db.run(sql`SELECT count(*)::int n FROM dishes`);
 if (!count.n) await seed(db);
+if (process.env.DEMO_ACCOUNTS !== "off") await demoAccounts(db);
 const port = Number(
   process.env.PORT ||
     (process.argv.includes("--port")

@@ -90,8 +90,11 @@ async function search(run: Run, p: Profile, q: Search) {
   );
   const exact = (d: Dish) =>
     Number(d.name.toLowerCase() === q.query?.toLowerCase());
+  const first = (d: Dish) =>
+    q.sort === "price" ? d.price : q.sort === "eta" ? d.eta_minutes : 0;
   rows.sort(
     ({ dish: a }, { dish: b }) =>
+      first(a) - first(b) ||
       exact(b) - exact(a) ||
       b.rating - a.rating ||
       a.eta_minutes - b.eta_minutes ||

@@ -48,6 +48,13 @@ const cookie = (value: string, age: number) =>
     sameSite: "strict",
     secure: process.env.NODE_ENV === "production",
   });
+export const hashPassword = (password: string) =>
+  hash(password, {
+    algorithm: Algorithm.Argon2id,
+    memoryCost: 19456,
+    timeCost: 2,
+    parallelism: 1,
+  });
 export function installAuth(app: Express, db: Store) {
   const limiter = rateLimit({ limit: 30, windowMs: 60000 }),
     evalLimit = rateLimit({ limit: 240, windowMs: 60000 });
@@ -70,15 +77,7 @@ export function installAuth(app: Express, db: Store) {
       mode === "login"
         ? null
         : validated(mode === "signup" ? req.body.profile : req.body);
-    const pw =
-      mode === "signup"
-        ? await hash(auth!.password, {
-            algorithm: Algorithm.Argon2id,
-            memoryCost: 19456,
-            timeCost: 2,
-            parallelism: 1,
-          })
-        : null;
+    const pw = mode === "signup" ? await hashPassword(auth!.password) : null;
     if (mode === "login") {
       const [found] = await db.run<{ id: string; password_hash: string }>(
         sql`SELECT id,password_hash FROM users WHERE email=${auth!.email}`,

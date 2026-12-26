@@ -18,6 +18,9 @@ import {
   cuisines,
   clearsCart,
   asksForOrder,
+  asksForCart,
+  adjustment,
+  position,
 } from "./interpret";
 import { mode, plan, type Usage } from "./model";
 export type State = {
@@ -52,7 +55,9 @@ export async function converse(config: {
   emit: (event: unknown) => void;
 }): Promise<Reply> {
   const { state, turn, emit, profile } = config;
-  const { t, s, l, qty, unknown } = slots(turn.text);
+  const { t, s, l, qty, unknown, unsure, items, missing, either } = slots(
+    turn.text,
+  );
   const trace: Reply["trace"] = [];
   let cart: Cart | undefined, usage: Usage | undefined;
   const reply = (
@@ -104,6 +109,13 @@ export async function converse(config: {
       `${lines} from ${p.items[0].restaurant_name}. About ${p.eta_minutes} min to ${p.destination}. ${p.requires_reconfirmation ? "Above ₹2,000, I’ll ask twice. " : ""}Place this order for ₹${p.total}?`,
     );
   }
+  const cartReply = () =>
+    reply(
+      "cart",
+      cart!.items.length
+        ? `Your cart has ${cart!.items.map((i) => i.quantity + " × " + i.name).join(", ")} from ${cart!.items[0].restaurant_name}. Total ₹${cart!.total}.`
+        : "Your cart is empty.",
+    );
   async function update(data: Input<"add_to_cart">) {
     cart = await call("add_to_cart", {
       ...data,
@@ -117,6 +129,113 @@ export async function converse(config: {
       state.search = {};
       return reply("removed", "Your cart is empty.");
     }
+    return preview();
+  }
+  const diets = ["jain", "veg", "eggetarian", "nonveg"] as const;
+  const stricter = (a?: number, b?: number) =>
+    a == null ? b : b == null ? a : Math.min(a, b);
+  const capFor = (limits: Limits) =>
+    stricter(profile.budget ?? undefined, limits.max_total);
+  function filterNotice(limits: Limits) {
+    const cap = capFor(limits);
+    const diet = diets.find((d) => d === profile.diet || d === limits.diet);
+    const avoided = new Set(
+      [...profile.allergens, ...(limits.allergens || [])].map((a) =>
+        a.replace("_", " ").replace(/s$/, ""),
+      ),
+    );
+    const filters = [
+      ...(diet && diet !== "nonveg" ? [diet] : []),
+      ...[...avoided].map((a) => "no " + a),
+      ...(cap != null ? ["up to ₹" + cap] : []),
+      ...(limits.max_eta_minutes != null
+        ? ["within " + limits.max_eta_minutes + " min"]
+        : []),
+    ];
+    return filters.length ? ` Filters applied: ${filters.join(", ")}.` : "";
+  }
+  /** Several dishes come from one restaurant and fit the cap, or none are added. */
+  async function several(limits: Limits, action: boolean) {
+    if (items.length > 4)
+      return ask("I can add up to four dishes at a time. Which come first?");
+    const names = items.map((i) => i.query).join(" and ");
+    const shop = cart!.restaurant_id ?? undefined;
+    const found: Dish[][] = [];
+    for (const { query, quantity } of items)
+      found.push(
+        (
+          await call("search_restaurants", {
+            ...limits,
+            query,
+            quantity,
+            min_spice: s.min_spice,
+            max_spice: s.max_spice,
+            sort: s.sort,
+            restaurant_id: shop,
+            limit: 100,
+          })
+        ).dishes,
+      );
+    const none = items.filter((_, i) => !found[i].length).map((i) => i.query);
+    if (none.length)
+      return ask(
+        `No eligible ${none.join(" or ")} found ${shop ? "at the restaurant in your cart" : "in " + profile.city}.${filterNotice(limits)} Your cart hasn’t changed. What should I order instead?`,
+      );
+    const baskets = [...new Set(found[0].map((d) => d.restaurant_id))].flatMap(
+      (id) =>
+        [false, true].flatMap((cheapest) => {
+          const chosen: Dish[] = [];
+          for (const list of found) {
+            const options = list.filter(
+              (d) => d.restaurant_id === id && !chosen.includes(d),
+            );
+            if (cheapest) options.sort((a, b) => a.price - b.price);
+            if (!options.length) return [];
+            chosen.push(options[0]);
+          }
+          return {
+            chosen,
+            total: chosen.reduce(
+              (sum, d, i) => sum + d.price * items[i].quantity,
+              cart!.total,
+            ),
+            rating: chosen.reduce((sum, d) => sum + d.rating, 0),
+          };
+        }),
+    );
+    if (!baskets.length)
+      return ask(
+        `No single restaurant in ${profile.city} has both ${names} for you.${filterNotice(limits)} An order comes from one restaurant, so which dish matters most?`,
+      );
+    const cap = stricter(capFor(limits), cart!.limits.max_total);
+    const byPrice = [...baskets].sort((a, b) => a.total - b.total);
+    const best =
+      s.sort === "price"
+        ? byPrice[0]
+        : baskets
+            .filter((b) => cap == null || b.total <= cap)
+            .sort((a, b) => b.rating - a.rating || a.total - b.total)[0];
+    if (!best || (cap != null && best.total > cap))
+      return ask(
+        `The lowest total with ${names} is ₹${byPrice[0].total}, over your ₹${cap} limit. Your cart hasn’t changed. What should I change?`,
+      );
+    state.options = best.chosen;
+    state.quantity = undefined;
+    if (!action)
+      return reply(
+        "suggest",
+        `${best.chosen[0].restaurant_name} has ${names}. Say “order ${names}” to add them together.`,
+        { choices: best.chosen },
+      );
+    for (const [i, dish] of best.chosen.entries())
+      cart = await call("add_to_cart", {
+        dish_id: dish.id,
+        quantity: items[i].quantity,
+        constraints: limits,
+        expected_version: cart!.version,
+        idempotency_key: turn.id + ":" + i,
+      });
+    state.options = [];
     return preview();
   }
   try {
@@ -212,6 +331,13 @@ export async function converse(config: {
         "blocked",
         "The menu cannot verify that restriction. Please check directly with the restaurant before ordering.",
       );
+    if (unsure.length && !/\b(remove|delete|swap|replace|hatao)\b/.test(t)) {
+      // Guessing wrong here could serve an allergen, so nothing is searched yet.
+      const dish = s.query ? s.query + ", " : "";
+      return ask(
+        `You mentioned ${unsure.join(" and ")}. Say “${dish}no ${unsure.join(" or ")}” to avoid it, or “${dish}with ${unsure.join(" and ")}” if it’s fine.`,
+      );
+    }
     if (/\b(do not|don.t|never|dont)\s+cancel\b/.test(t))
       return reply("declined", "I left your order unchanged.");
     if (clearsCart(t)) {
@@ -247,13 +373,7 @@ export async function converse(config: {
       )
     )
       return await preview();
-    if (/^(view |show |show my )?cart$/.test(t))
-      return reply(
-        "cart",
-        cart.items.length
-          ? `Your cart comes to ₹${cart.total}.`
-          : "Your cart is empty.",
-      );
+    if (asksForCart(t)) return cartReply();
     if (/usual|repeat|same as last/.test(t)) {
       if (
         Object.keys(l).length ||
@@ -285,9 +405,6 @@ export async function converse(config: {
       );
     }
     const prior = state.limits ?? {};
-    const diets = ["jain", "veg", "eggetarian", "nonveg"] as const;
-    const stricter = (a?: number, b?: number) =>
-      a == null ? b : b == null ? a : Math.min(a, b);
     // The latest stated budget or deadline wins for a search. Diet and allergy
     // limits only ever tighten, and the server still enforces the profile budget
     // and any limit already bound to the cart.
@@ -312,17 +429,42 @@ export async function converse(config: {
           ? cart.items[0]
           : undefined;
     if (
-      /\b(do not|don.t|never|dont|mat karo)\s+(?:remove|delete|swap|replace|cancel|change|order|add|buy|clear|empty)\b/.test(
+      /\b(do not|don.t|never|dont|mat karo)\s+(?:remove|delete|swap|replace|cancel|change|order|buy|clear|empty)\b/.test(
         t,
-      )
+      ) ||
+      // "dosa, don't add peanuts" is an order with an exclusion.
+      (/\b(do not|don.t|never|dont)\s+add\b/.test(t) && !l.allergens)
     )
       return reply("declined", "I left your cart unchanged.");
+    const step = adjustment(t);
+    if (step && !(s.query && !targets.length)) {
+      if (!cart.items.length)
+        return ask("Your cart is empty. What should I find?");
+      if (!target) return ask("Which item should I change?");
+      const left = target.quantity + step;
+      if (step > 0)
+        return await update({
+          dish_id: target.id,
+          quantity: step,
+          constraints: limits,
+        });
+      return await update(
+        left > 0
+          ? {
+              dish_id: target.id,
+              quantity: left,
+              operation: "set",
+              constraints: limits,
+            }
+          : { dish_id: target.id, operation: "remove" },
+      );
+    }
     if (/\b(remove|delete|hatao)\b/.test(t)) {
       if (!target) return ask("Which item should I remove?");
       return await update({ dish_id: target.id, operation: "remove" });
     }
     const edit =
-      /\b(make (it|that)|change (it|quantity)|set quantity|do kar do|do kardo|ek kar do|quantity|double it)\b/.test(
+      /\b(make (it|that)|change (it|quantity)|set quantity|(?:\d{1,2}|ek|do|teen|char|chaar|panch|paanch) (?:kar do|kardo)|quantity|double it)\b/.test(
         t,
       );
     if (edit) {
@@ -376,14 +518,8 @@ export async function converse(config: {
         constraints: limits,
       });
     }
-    const ordinal = t.match(/\b(first|second|third|last)\b/)?.[1];
-    const choice = ordinal
-      ? state.options?.[
-          ordinal === "last"
-            ? state.options.length - 1
-            : ["first", "second", "third"].indexOf(ordinal)
-        ]
-      : undefined;
+    const place = position(t);
+    const choice = place == null ? undefined : state.options?.at(place);
     if (/^(switch restaurant|switch and replace)$/.test(t) && state.switchTo) {
       const id = state.switchTo;
       delete state.switchTo;
@@ -425,6 +561,30 @@ export async function converse(config: {
         constraints: limits,
       });
     }
+    // "I don't eat meat, order biryani" is still an order.
+    const instructions = t.replace(
+      /\b(?:do not|don't|dont|never) (?:eat|have|take|like|drink|touch|consume|tolerate|mind|add|want to spend|spend)\b/g,
+      " ",
+    );
+    const action =
+      !/\b(do not|don.t|never|dont|mat karo|cancel|without ordering|just browse|only show)\b/.test(
+        instructions,
+      ) &&
+      (/\b(order|add|buy|get me|send me|mangao|mangwa|chahiye|laga do|la do)\b/.test(
+        t,
+      ) ||
+        (!!s.query &&
+          !!qty &&
+          !/\b(show|suggest|recommend|find|browse)\b/.test(t)));
+    if (missing)
+      return ask(
+        `I couldn’t find “${missing}” on the menu. Your cart hasn’t changed. What should I order instead?`,
+      );
+    if (either)
+      return ask(
+        `Which would you like, ${items.map((i) => i.query).join(" or ")}?`,
+      );
+    if (items.length > 1) return await several(limits, action);
     emit({ type: "planning", mode: mode() });
     let model: Awaited<ReturnType<typeof plan>>;
     try {
@@ -470,7 +630,7 @@ export async function converse(config: {
       if (genre && (t.includes(genre.toLowerCase()) || discovery))
         s.cuisine = genre;
       if (parsed.tool === "view_cart" && /\b(cart|basket|bag)\b/.test(t))
-        return reply("cart", "Your cart total is ₹" + cart.total + ".");
+        return cartReply();
       if (parsed.tool === "clarify" && discovery && !genre && !s.query)
         return ask("Which dish or cuisine sounds good?");
     }
@@ -486,16 +646,6 @@ export async function converse(config: {
     const search: Search = { ...s, ...limits, quantity, limit: 6 };
     state.search = search;
     state.quantity = quantity;
-    const action =
-      !/\b(do not|don.t|never|dont|mat karo|cancel|without ordering|just browse|only show)\b/.test(
-        t,
-      ) &&
-      (/\b(order|add|buy|get me|send me|mangao|mangwa|chahiye|laga do|la do)\b/.test(
-        t,
-      ) ||
-        (!!s.query &&
-          !!qty &&
-          !/\b(show|suggest|recommend|find|browse)\b/.test(t)));
     let dishes: Dish[];
     if (
       s.restaurant_id &&
@@ -522,21 +672,6 @@ export async function converse(config: {
         );
       // Search cannot tell an unstocked dish from a filtered one, so list the
       // active filters without blaming any of them.
-      const cap = stricter(profile.budget ?? undefined, limits.max_total);
-      const diet = diets.find((d) => d === profile.diet || d === limits.diet);
-      const avoided = new Set(
-        [...profile.allergens, ...(limits.allergens || [])].map((a) =>
-          a.replace("_", " ").replace(/s$/, ""),
-        ),
-      );
-      const filters = [
-        ...(diet && diet !== "nonveg" ? [diet] : []),
-        ...[...avoided].map((a) => "no " + a),
-        ...(cap != null ? ["up to ₹" + cap] : []),
-        ...(limits.max_eta_minutes != null
-          ? ["within " + limits.max_eta_minutes + " min"]
-          : []),
-      ];
       const subject =
         s.query ||
         (s.cuisine === "Desserts"
@@ -544,7 +679,7 @@ export async function converse(config: {
           : s.cuisine
             ? s.cuisine + " dishes"
             : "meal");
-      const notice = `No eligible ${subject} found in ${profile.city}.${filters.length ? " Filters applied: " + filters.join(", ") + "." : ""}`;
+      const notice = `No eligible ${subject} found in ${profile.city}.${filterNotice(limits)}`;
       if (quantity > 1) {
         const alternatives = await call("search_restaurants", {
           ...limits,
@@ -553,7 +688,7 @@ export async function converse(config: {
         });
         const alt = alternatives.dishes[0];
         const cost = alt ? alt.price * quantity : 0;
-        const max = stricter(profile.budget ?? undefined, limits.max_total);
+        const max = capFor(limits);
         return ask(
           notice +
             (alt

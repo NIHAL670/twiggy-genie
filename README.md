@@ -11,9 +11,38 @@ Order Indian food in a chat or connect an MCP client. Both use the same eight to
 
 The public demo runs the rules controller on Render with PostgreSQL in Singapore. The optional local model was evaluated separately. A cold start can delay the first request. Open the readiness link and wait for 3,000 dishes before starting your client. The free database is scheduled to expire on **25 January 2027**. Use synthetic addresses and credentials only.
 
+**On this page:** [Test logins](#test-logins) · [Feature status](#feature-status) · [Setup](#start-locally) · [MCP token](#get-a-test-bearer-token) · [Evaluation](#evaluation-evidence) · [AI usage log](#ai-usage-log)
+
 [CI results](https://github.com/NIHAL670/twiggy-genie/actions/workflows/ci.yml) · [Hosted checks](https://github.com/NIHAL670/twiggy-genie/actions/workflows/hosted.yml) · [Architecture and design decisions](ARCHITECTURE.md) · [Live model results](reports/live.json) · [Sanitized per-intent traces](reports/live.jsonl)
 
 [Verification record](PROGRESS.md) · [Load-sensitive rerun](reports/release.json) · [Browser walkthrough script](scripts/demo.mjs)
+
+## Test logins
+
+Open the app, select the account icon, then **Log in**.
+
+| Email | Password | Profile |
+|---|---|---|
+| `veg@demo.twiggy.test` | `twiggy-demo-veg` | Bengaluru, vegetarian, no peanut, ₹500 budget |
+| `nonveg@demo.twiggy.test` | `twiggy-demo-nonveg` | Mumbai, non-vegetarian, no exclusions, ₹3,000 budget |
+
+These logins are public and shared, so another visitor may have changed the cart, orders or preferences. For a clean start, stay in the guest session that opens by default, sign up with any made-up email, or [request a fresh evaluation token](#get-a-test-bearer-token). The app creates both accounts when it starts ([server/demo.ts](server/demo.ts)). Set `DEMO_ACCOUNTS=off` to leave them out.
+
+## Feature status
+
+| Feature | Status | Notes |
+|---|---|---|
+| Sign-up, login, guest and per-user isolation | Working | Argon2id passwords, revocable sessions |
+| Commerce API with diet, allergen, budget, ETA and closed-restaurant rules | Working | Enforced by the server on every call |
+| MCP server with eight tools | Working | Tested with the official SDK client and MCP Inspector. Assistant apps such as Claude Desktop are untested |
+| Preview, single-use confirmation and second approval above ₹2,000 | Working | |
+| Genie chat in English and Hinglish | Working, with limits | The live site uses rules, not a language model. Unusual wording can lead to a clarifying question |
+| Several dishes in one message | Working | Up to four dishes, all from one restaurant |
+| Live order status, cancellation and chat history on reload | Working | History lasts for the browser tab |
+| Local Qwen3 model | Working locally | Not used on the live site |
+| Hosted model adapter | Untested | Needs your own API key |
+| Voice input and readback | Untested on real hardware | Depends on browser support |
+| Payments, real restaurants and OAuth for MCP clients | Not built | Orders are simulated |
 
 ## Start locally
 
@@ -101,7 +130,20 @@ The table uses [the first complete local model run](reports/live.json) and [the 
 
 **Repeat under load.** A [second local model run](reports/release.json) against PostgreSQL overlapped with other work on the same CPU. It scored 34/40 (85%), with 0 detected violations, 13,576 ms mean, 41,884 ms p95, 139 ms mean first event and $0 external API charges. In addition to the inventory misses, the model timed out on #7, #14 and #22. Each of those requests left the cart and order history empty. The [original traces](reports/release.jsonl) counted only completed model calls (32, with 531 input and 596 output tokens). The incomplete token usage is unknown. The 2.60 recorded MCP calls per case are a lower bound. The error handler discarded the initial cart read for those three failures. The subsequent controller fix keeps that trace and reports the model outage. A regression test exercises the error path. The fix does not speed up inference. Both measured reports predate the outage-handling change.
 
-**Two failures that changed the implementation.** An early local run generated an overlong cuisine argument. The [pilot log](reports/pilot.md) describes the bounded decoder fix. A later integration test found that the top-rated milder paneer cost ₹409 each, or ₹818 for two on a ₹700 profile. The server rejected it safely. Genie now checks the cost of replacing the complete line before ranking candidates. The regression asserts a lower spice level and the original quantity.
+**Three failures that changed the implementation.** An early local run generated an overlong cuisine argument. The [pilot log](reports/pilot.md) describes the bounded decoder fix. A later integration test found that the top-rated milder paneer cost ₹409 each, or ₹818 for two on a ₹700 profile. The server rejected it safely. Genie now checks the cost of replacing the complete line before ranking candidates. The regression asserts a lower spice level and the original quantity.
+
+The third was found outside the 40 samples, which all use plain wording such as “allergic to soy”. “I am lactose intolerant, order paneer butter masala” produced a preview containing dairy, and “200 rs max” was ignored. The interpreter had silently dropped wording it did not know. It now covers [many more everyday phrases](agent/phrases.ts), and a tracked allergen that is mentioned but neither refused nor requested gets a question instead of a search. The preview step meant no order could be placed without approval, but the user had to spot the mistake. An allergy saved in the profile was always enforced. The sample score did not change, so the new cases live in the integration tests.
+
+## AI usage log
+
+| Work | Tool | What it did | How it was checked |
+|---|---|---|---|
+| Original app, up to commit `8593423` | ChatGPT / Codex | Helped build the service, Genie, web app, tests and documentation | [Verification record](PROGRESS.md), CI and hosted checks |
+| [PR #1](https://github.com/NIHAL670/twiggy-genie/pull/1) | Claude Code | Tested the live site, then fixed dish search, budget changes, and Hinglish order status and cart clearing | Tests that failed on the old code, 40 evals, live check |
+| [PR #2](https://github.com/NIHAL670/twiggy-genie/pull/2) | Claude Code | Kept the chat across reloads, showed dish names and enlarged phone buttons | Browser tests that failed on the old code, live check |
+| Chat understanding and this README update | Claude Code | Reviewed the project against the judging checklist, widened allergy, diet, budget and multi-dish understanding, added test logins and these sections | Tests that failed on the old code, 40 evals, browser tests |
+
+Nihal Yadav chose what to fix and approved each merge. Claude Code wrote the code, tests and text for its rows, and its commits name it as co-author. The live app itself calls no AI service.
 
 ## Recreate the visual demo
 
@@ -125,7 +167,7 @@ All routes below are relative to `/api`. The POST tool equivalents accept the sa
 |---|---|
 | POST `signup`, `login`, `logout`, `guest` | Email and password of at least ten characters. Signup also needs a profile. Guest takes a profile directly. |
 | GET or PUT `profile` | Read or replace the profile, including optional street address, coordinates and memory |
-| POST `restaurants/search`, `menu`, `cart/items`, `cart` | Search, menu, mutate or view. For cart writes use `operation` of add, set, remove, swap, switch or clear. Every operation except clear needs a `dish_id`. A swap identifies the old line with `replace_dish_id`. |
+| POST `restaurants/search`, `menu`, `cart/items`, `cart` | Search, menu, mutate or view. Search accepts `sort` of rating, price or eta. For cart writes use `operation` of add, set, remove, swap, switch or clear. Every operation except clear needs a `dish_id`. A swap identifies the old line with `replace_dish_id`. |
 | GET `restaurants/:id/menu`, `cart`, `orders` | Read a menu, cart or recent orders |
 | POST `orders/preview`, `orders/place`, `orders/track`, `orders/cancel` | The same validation, transaction and ownership rules as the MCP tools |
 | POST `chat` | Send `{"text":"Find a dosa"}`. Optional UUID `id` deduplicates turns. An approval button submits the displayed step UUID. Streamed NDJSON carries tool, result, delta and done events. |

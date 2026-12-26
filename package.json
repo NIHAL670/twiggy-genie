@@ -43,7 +43,7 @@
     "start": "node --env-file-if-exists=.env --import tsx server/main.ts",
     "build": "vite build",
     "check": "tsc --noEmit",
-    "lint": "prettier --check 'server/*.ts' 'agent/*.ts' 'web/*.{ts,tsx,css}' 'tests/*.ts' 'scripts/*.ts' && node scripts/boundary.mjs",
+    "lint": "prettier --check \"server/*.ts\" \"agent/*.ts\" \"web/*.{ts,tsx,css}\" \"tests/*.ts\" \"scripts/*.ts\" && node scripts/boundary.mjs",
     "test": "vitest run tests/integration.test.ts --testTimeout 45000",
     "browser": "playwright test",
     "evals": "node --env-file-if-exists=.env --import tsx scripts/evals.ts",

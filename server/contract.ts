@@ -115,6 +115,7 @@ const search = z.strictObject({
   min_spice: spice.optional(),
   max_spice: spice.optional(),
   quantity: quantity.optional(),
+  sort: z.enum(["rating", "price", "eta"]).optional(),
   ...limits.shape,
   limit: z.int().min(1).max(100).optional(),
   offset: z.int().nonnegative().optional(),
@@ -162,7 +163,7 @@ function tool<I extends z.ZodObject, O extends z.ZodObject>(
 }
 export const tools = {
   search_restaurants: tool(
-    "Search open local restaurants. Filters must match the same eligible dish. All prices are INR. max_price is per unit, max_total covers quantity. ETA is in minutes. query matches dish names, or a restaurant name of two or more words.",
+    "Search open local restaurants. Filters must match the same eligible dish. All prices are INR. max_price is per unit, max_total covers quantity. ETA is in minutes. sort puts the best rated (default), cheapest or fastest dishes first. query matches dish names, or a restaurant name of two or more words.",
     search,
     z.object({
       restaurants: z.array(restaurant.extend({ dishes: z.array(dish) })),

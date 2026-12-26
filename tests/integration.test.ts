@@ -8,6 +8,8 @@ import { seed } from "../scripts/setup";
 import { connect, Rejected } from "../agent/client";
 import { converse } from "../agent/genie";
 import type { Reply } from "../agent/genie";
+import { slots } from "../agent/interpret";
+import { demoAccounts, demoLogins } from "../server/demo";
 import type { Profile, Cart } from "../server/contract";
 import { normalize, restrictions, travel } from "../server/policy";
 let db: Store, server: Server, url: string, tick: () => Promise<void>;
@@ -615,4 +617,245 @@ test("the chat key is stable per owner and never the account ID", async () => {
   expect(
     owners.some((o) => o.id.replaceAll("-", "").includes(first.chat_key)),
   ).toBe(false);
+});
+test("an allergy is understood in everyday words and never silently dropped", async () => {
+  const cases: [string, string[]][] = [
+    ["dosa, i can't have peanuts", ["peanut"]],
+    ["dosa, i can’t have peanuts", ["peanut"]],
+    ["i am lactose intolerant, dosa", ["dairy"]],
+    ["dosa, peanuts make me sick", ["peanut"]],
+    ["dosa, doodh nahi chalega", ["dairy"]],
+    ["dosa, i react badly to gluten", ["gluten"]],
+    ["coeliac here, dosa", ["gluten"]],
+    ["dosa but nothing with egg", ["egg"]],
+    ["dosa, anda mat dena", ["egg"]],
+    ["eggless brownie", ["egg"]],
+    ["dosa, i cannot tolerate soy", ["soy"]],
+    ["dosa hold the peanuts", ["peanut"]],
+    ["dosa, keep nuts out of it", ["peanut", "tree_nut"]],
+    ["dosa, no cheese or butter", ["dairy"]],
+    ["dosa, no peanuts, cashews or dairy", ["dairy", "peanut", "tree_nut"]],
+    ["dairy and eggs make me ill, dosa", ["dairy", "egg"]],
+    ["kaju se allergy hai", ["tree_nut"]],
+    ["prawn curry without dairy", ["dairy"]],
+    ["soy sauce is a no for me, noodles", ["soy"]],
+    ["allergic: peanut, soy", ["peanut", "soy"]],
+    ["i shouldn't eat peanuts, dosa", ["peanut"]],
+    ["dudh wali cheez mat dena", ["dairy"]],
+  ];
+  for (const [text, expected] of cases)
+    expect([...(slots(text).l.allergens ?? [])].sort(), text).toEqual(expected);
+  // Naming a dish, or asking for less heat, is not an allergy.
+  for (const text of [
+    "egg biryani, not too spicy",
+    "prawn curry please",
+    "order peanut chikki",
+    "something not spicy with egg",
+    "butter chicken",
+    "don't remove the paneer",
+  ]) {
+    const r = slots(text);
+    expect(r.l.allergens, text).toBeUndefined();
+    expect(r.unsure, text).toHaveLength(0);
+  }
+  expect(slots("i'm not allergic to anything, order dosa").unknown).toBe(false);
+  expect(slots("no allergies, order dosa").unknown).toBe(false);
+  expect(slots("prawns se allergy hai, thali")).toMatchObject({
+    l: { allergens: ["shellfish"] },
+    items: [{ query: "thali", quantity: 1 }],
+  });
+  const c = await user({ diet: "nonveg" });
+  const safe = await c.chat(
+    "i am lactose intolerant, order paneer butter masala",
+  );
+  expect(safe.kind).toBe("alternative");
+  expect(safe.choices!.some((d) => d.allergens.includes("dairy"))).toBe(false);
+  // A bare mention could mean either thing, so Genie asks and adds nothing.
+  const bare = await c.chat("order masala dosa gluten");
+  expect(bare.kind).toBe("clarify");
+  expect(bare.text).toMatch(/no gluten/);
+  for (const text of [
+    "order dosa, i am fructose intolerant",
+    "order dosa, mushrooms make me sick",
+    "order something, no seafood",
+    "order a satvik thali",
+  ])
+    expect((await c.chat(text)).kind, text).toBe("blocked");
+  expect((await c.call("view_cart", {})).items).toHaveLength(0);
+});
+test("diet is understood without the word vegetarian", async () => {
+  const cases: [string, string | undefined][] = [
+    ["no meat please, biryani", "veg"],
+    ["i don't eat meat, biryani", "veg"],
+    ["non veg nahi khata, kuch bhi", "veg"],
+    ["no meat but egg is fine, biryani", "eggetarian"],
+    ["biryani, no chicken", "eggetarian"],
+    ["niramish food", "veg"],
+    ["we are vegetarians, order thali", "veg"],
+    ["chicken nahi, mutton biryani", undefined],
+    ["mutton biryani, not chicken", undefined],
+    ["i am not vegetarian, biryani", undefined],
+    ["non-veg biryani", undefined],
+  ];
+  for (const [text, expected] of cases)
+    expect(slots(text).l.diet, text).toBe(expected);
+  const m = await user({ city: "Mumbai", diet: "nonveg" });
+  const r = await m.chat("i don't eat meat, order biryani");
+  expect(r.kind).toBe("preview");
+  expect(r.cart!.items[0].veg_type).toBe("veg");
+});
+test("a budget is understood in everyday words", async () => {
+  const cases: [string, number | undefined][] = [
+    ["dosa 300 rs max", 300],
+    ["dosa for 300 rs", 300],
+    ["dosa for 300", 300],
+    ["dosa not more than 250", 250],
+    ["dosa, i don't want to spend more than 250", 250],
+    ["my budget is 300, dosa", 300],
+    ["dosa, 300 is my budget", 300],
+    ["dosa in 300 bucks", 300],
+    ["dosa under three hundred", 299],
+    ["dosa under 1k", 999],
+    ["dosa up to 1.5k", 1500],
+    ["dosa 300 tak ka", 300],
+    ["teen sau tak dosa", 300],
+    ["300 se kam mein dosa", 299],
+    ["dosa 250 se zyada nahi", 250],
+    ["my max is 350 for dinner", 350],
+    ["salad under 200 calories", undefined],
+    ["dosa, i only have 200", 200],
+    ["dosa cheaper than 200", 199],
+    ["total should not exceed 400, dosa", 400],
+    ["dosa between 200 and 300", 300],
+    ["dosa under ₹1,200", 1199],
+    ["dosa for 4 people", undefined],
+    ["dosa in 30 minutes", undefined],
+    ["dosa within half an hour", undefined],
+    ["add D0618", undefined],
+    ["dosa above 300 rupees", undefined],
+  ];
+  for (const [text, expected] of cases)
+    expect(slots(text).l.max_total, text).toBe(expected);
+  expect(slots("dosa within half an hour").l.max_eta_minutes).toBe(30);
+  expect(slots("dosa in 1 hour under 300").l).toMatchObject({
+    max_eta_minutes: 60,
+    max_total: 299,
+  });
+  const c = await user();
+  for (const text of [
+    "order masala dosa, 200 rs max",
+    "order masala dosa, my budget is 200",
+  ]) {
+    const r = await c.chat(text);
+    expect(r.kind, text).toBe("alternative");
+    expect(r.choices!.every((d) => d.price <= 200)).toBe(true);
+  }
+  expect((await c.call("view_cart", {})).items).toHaveLength(0);
+});
+test("one more, one less and cart questions work on the current cart", async () => {
+  const c = await user();
+  expect((await c.chat("add one more")).kind).toBe("clarify");
+  await c.chat("Add D0001");
+  const steps: [string, number][] = [
+    ["add one more", 2],
+    ["ek aur", 3],
+    ["two more please", 5],
+    ["remove one", 4],
+    ["ek kam karo", 3],
+    ["add another masala dosa", 4],
+  ];
+  for (const [text, quantity] of steps) {
+    const r = await c.chat(text);
+    expect(r.kind, text).toBe("preview");
+    expect(r.cart!.items[0].quantity, text).toBe(quantity);
+  }
+  for (const text of [
+    "what is in my cart?",
+    "what's in my cart",
+    "cart mein kya hai",
+    "total kitna hua",
+    "is my cart empty?",
+  ]) {
+    const r = await c.chat(text);
+    expect(r.kind, text).toBe("cart");
+    expect(r.text, text).toMatch(/4 × .*₹1372/);
+  }
+  await c.chat("make it 1");
+  expect((await c.chat("remove one")).text).toMatch(/empty/);
+});
+test("cheapest is sorted by price and Hinglish picks work", async () => {
+  const c = await user({ diet: "nonveg" });
+  const all: number[] = [];
+  for (let offset: number | null = 0; offset != null;) {
+    const page: { dishes: { price: number }[]; next_offset: number | null } =
+      await c.call("search_restaurants", { limit: 100, offset });
+    all.push(...page.dishes.map((d) => d.price));
+    offset = page.next_offset;
+  }
+  for (const text of [
+    "what's the cheapest thing you have?",
+    "sabse sasta kya hai",
+  ]) {
+    const r = await c.chat(text);
+    expect(r.kind, text).toBe("suggest");
+    expect(r.choices![0].price, text).toBe(Math.min(...all));
+  }
+  const dosa = await c.chat("cheapest dosa");
+  expect(dosa.choices!.every((d) => /dosa/i.test(d.name))).toBe(true);
+  const picked = await c.chat("doosra wala");
+  expect(picked.cart!.items[0].id).toBe(dosa.choices![1].id);
+});
+test("several dishes in one message are all added or none are", async () => {
+  const c = await user();
+  const r = await c.chat("order 2 masala dosa and 1 idli");
+  expect(r.kind).toBe("preview");
+  expect(
+    r.cart!.items.map((i) => [i.name.match(/Dosa|Idli/)![0], i.quantity]),
+  ).toEqual([
+    ["Dosa", 2],
+    ["Idli", 1],
+  ]);
+  expect(new Set(r.cart!.items.map((i) => i.restaurant_id)).size).toBe(1);
+  const h = await user();
+  const hinglish = await h.chat("do masala dosa aur ek medu vada chahiye");
+  expect(hinglish.cart!.items.map((i) => i.quantity)).toEqual([2, 1]);
+  expect(slots("dal makhani with 2 jeera rice").items).toEqual([
+    { query: "dal makhani", quantity: 1 },
+    { query: "jeera rice", quantity: 2 },
+  ]);
+  expect(slots("noodles with egg").items).toHaveLength(1);
+  expect(slots("can you do dosa by 8 pm").qty).toBeUndefined();
+  expect((await h.chat("order dosa, idli or medu vada")).text).toMatch(
+    /Which would you like, dosa or idli or medu vada/,
+  );
+  // The cap covers the whole basket, and a miss leaves the cart alone.
+  const b = await user();
+  const over = await b.chat("order 2 masala dosa and 1 idli under 600");
+  expect(over.kind).toBe("clarify");
+  expect(over.text).toMatch(/₹599/);
+  const split = await b.chat("order masala dosa and gulab jamun");
+  expect(split.kind).toBe("clarify");
+  expect(split.text).toMatch(/masala dosa and gulab jamun/);
+  const missing = await b.chat("order 1 masala dosa and 1 filter coffee");
+  expect(missing.kind).toBe("clarify");
+  expect(missing.text).toMatch(/filter coffee/);
+  expect((await b.call("view_cart", {})).items).toHaveLength(0);
+  expect((await b.chat("order a couple of masala dosas")).cart!.total).toBe(
+    2 * (await b.call("view_cart", {})).items[0].price,
+  );
+});
+test("the published demo logins work and restarting keeps their data", async () => {
+  await demoAccounts(db);
+  for (const { email, password, profile } of demoLogins) {
+    const login = await request("/api/login", { email, password });
+    expect(login.status).toBe(200);
+    const cookie = login.headers.get("set-cookie")!.split(";")[0];
+    const read = await fetch(url + "/api/profile", { headers: { cookie } });
+    expect(await read.json()).toMatchObject({ email, profile });
+  }
+  const ids = () =>
+    db.run(sql`SELECT id,password_hash FROM users WHERE email LIKE '%.test'`);
+  const before = await ids();
+  await demoAccounts(db);
+  expect(await ids()).toEqual(before);
 });
