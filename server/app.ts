@@ -36,12 +36,19 @@ export function build(
     const host = req.headers.host || "";
     const local = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host);
     const origin = req.get("origin");
+    // Browsers mark inbound links as cross-site, including links from chat.
+    // Only the public page and readiness response can be opened this way.
+    const publicRead =
+      (req.method === "GET" || req.method === "HEAD") &&
+      ["/", "/index.html", "/health"].includes(req.path);
+    const foreignOrigin =
+      origin &&
+      !origins.includes(origin) &&
+      !(local && origin === "http://" + host);
     if (
       (!local && !origins.some((o) => new URL(o).host === host)) ||
-      (origin &&
-        !origins.includes(origin) &&
-        !(local && origin === "http://" + host)) ||
-      req.get("sec-fetch-site") === "cross-site"
+      (!publicRead &&
+        (foreignOrigin || req.get("sec-fetch-site") === "cross-site"))
     ) {
       res.status(403).json({ code: "ORIGIN_DENIED" });
       return;

@@ -92,6 +92,31 @@ test("idempotent dataset, tool descriptors, required token and Origin handling",
   );
   expect((await request("/api/cart", undefined, c.token)).status).toBe(401);
 });
+test("external links reach public pages but cannot access APIs or MCP", async () => {
+  const headers = {
+    "Sec-Fetch-Site": "cross-site",
+    Origin: "https://other.invalid",
+  };
+  const health = await fetch(url + "/health", { headers });
+  expect(health.status).toBe(200);
+  for (const [method, path] of [
+    ["POST", "/"],
+    ["POST", "/api/eval/token"],
+    ["POST", "/api/orders/place"],
+    ["GET", "/api/cart"],
+    ["GET", "/api/events"],
+    ["POST", "/mcp"],
+    ["GET", "/mcp"],
+  ]) {
+    const response = await fetch(url + path, { method, headers });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ code: "ORIGIN_DENIED" });
+  }
+  const crossSite = await fetch(url + "/api/cart", {
+    headers: { "Sec-Fetch-Site": "cross-site" },
+  });
+  expect(crossSite.status).toBe(403);
+});
 test("diet and allergens are enforced on direct writes and REST", async () => {
   const c = await user({ allergens: ["groundnut"], budget: 500 });
   await expect(
