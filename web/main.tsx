@@ -30,7 +30,8 @@ import "@fontsource-variable/fraunces";
 import "./styles.css";
 import type { Profile, Dish, Cart, Order } from "../server/contract";
 import type { Reply } from "../agent/genie";
-type Account = { email: string | null; profile: Profile };
+type Account = { email: string | null; profile: Profile; chat_key: string };
+type Message = { q: string; r: Reply };
 type Modal = "profile" | "orders" | "login" | "signup" | "cart" | "";
 const starter: Profile = {
   city: "Bengaluru",
@@ -81,6 +82,29 @@ const prompts = [
     message: "Suggest a dessert under ₹200",
   },
 ];
+// The transcript stays in this tab and is only restored for the same owner, so
+// a reload keeps it while a new guest or another account starts empty.
+const chatStore = "twiggy-chat";
+function savedChat(owner: string): Message[] {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(chatStore) || "null");
+    return saved?.owner === owner && Array.isArray(saved.messages)
+      ? saved.messages
+      : [];
+  } catch {
+    return [];
+  }
+}
+function saveChat(owner: string, messages: Message[]) {
+  try {
+    sessionStorage.setItem(
+      chatStore,
+      JSON.stringify({ owner, messages: messages.slice(-50) }),
+    );
+  } catch {
+    // Storage can be full or disabled. The chat still works without it.
+  }
+}
 async function api<T>(
   path: string,
   body?: unknown,
@@ -134,7 +158,7 @@ function App() {
     [listening, setListening] = useState(false);
   const [editor, setEditor] = useState(starter),
     [orders, setOrders] = useState<Order[]>([]),
-    [messages, setMessages] = useState<{ q: string; r: Reply }[]>([]),
+    [messages, setMessages] = useState<Message[]>([]),
     [stream, setStream] = useState({ q: "", answer: "", activity: "" });
   const [events, setEvents] = useState<Record<string, string>>({});
   const bottom = useRef<HTMLDivElement>(null),
@@ -153,6 +177,7 @@ function App() {
         user = await api("profile");
       }
       setAccount(user);
+      if (guest) setMessages(savedChat(user.chat_key));
       setCart(await api("cart"));
     } catch (e) {
       setErr((e as Error).message);
@@ -171,6 +196,9 @@ function App() {
     return () => source.close();
   }, [account]);
   useEffect(() => {
+    if (account) saveChat(account.chat_key, messages);
+  }, [account, messages]);
+  useEffect(() => {
     if (messages.length || busy)
       bottom.current?.scrollIntoView({ block: "end" });
   }, [busy, messages, stream.answer]);
@@ -188,13 +216,14 @@ function App() {
         .then((r) => setOrders(r.orders))
         .catch((e) => setErr(e.message));
   }
-  async function send(q: string, step?: string) {
+  // Buttons send exact IDs to Genie. The label is what the person reads.
+  async function send(q: string, step?: string, label = q) {
     if (!q.trim() || busy || !account) return;
     setDraft("");
     setBusy(true);
     setModal("");
     setErr("");
-    setStream({ q, answer: "", activity: "Checking your cart" });
+    setStream({ q: label, answer: "", activity: "Checking your cart" });
     const id = crypto.randomUUID();
     try {
       const response = await fetch("/api/chat", {
@@ -224,7 +253,7 @@ function App() {
             setStream((x) => ({ ...x, answer: x.answer + e.text }));
           if (e.type === "done") {
             const r = e.result as Reply;
-            setMessages((prev) => [...prev, { q, r }]);
+            setMessages((prev) => [...prev, { q: label, r }]);
             setStream({ q: "", answer: "", activity: "" });
             done = true;
             if (r.cart) setCart(r.cart);
@@ -308,8 +337,17 @@ function App() {
       setErr((e as Error).message);
     }
   }
+  const setQuantity = (item: Dish, n: number) =>
+    send(
+      "Set quantity " + item.id + " " + n,
+      undefined,
+      "Change " + item.name + " to " + n,
+    );
   const last = messages.at(-1)?.r;
-  const approval = last?.approval;
+  // A restored chat can hold a preview that has already expired.
+  const live = (a: Reply["approval"]) =>
+    a && Date.parse(a.expires) > Date.now() ? a : undefined;
+  const approval = live(last?.approval);
   const cartPanel = (
     <div className="basket">
       <div className="carthead">
@@ -339,14 +377,13 @@ function App() {
                       disabled={busy}
                       aria-label="Decrease quantity"
                       onClick={() =>
-                        send(
-                          item.quantity === 1
-                            ? "Remove " + item.id
-                            : "Set quantity " +
-                                item.id +
-                                " " +
-                                (item.quantity - 1),
-                        )
+                        item.quantity === 1
+                          ? send(
+                              "Remove " + item.id,
+                              undefined,
+                              "Remove " + item.name,
+                            )
+                          : setQuantity(item, item.quantity - 1)
                       }
                     >
                       {item.quantity === 1 ? (
@@ -359,11 +396,7 @@ function App() {
                     <button
                       disabled={busy}
                       aria-label="Increase quantity"
-                      onClick={() =>
-                        send(
-                          "Set quantity " + item.id + " " + (item.quantity + 1),
-                        )
-                      }
+                      onClick={() => setQuantity(item, item.quantity + 1)}
                     >
                       <Plus size={15} />
                     </button>
@@ -589,7 +622,13 @@ function App() {
                             {current && (
                               <button
                                 className="outline"
-                                onClick={() => send("Add " + d.id)}
+                                onClick={() =>
+                                  send(
+                                    "Add " + d.id,
+                                    undefined,
+                                    "Add " + d.name,
+                                  )
+                                }
                               >
                                 Add <Plus size={15} />
                               </button>
@@ -618,7 +657,7 @@ function App() {
                             <span>Delivery · ₹0</span>
                             <b>Total ₹{r.cart.total}</b>
                           </div>
-                          {current && (
+                          {current && live(r.approval) && (
                             <>
                               <div className="actions">
                                 <button
@@ -759,7 +798,13 @@ function App() {
                 ) && (
                   <button
                     className="outline"
-                    onClick={() => send("Cancel order " + o.order_id)}
+                    onClick={() =>
+                      send(
+                        "Cancel order " + o.order_id,
+                        undefined,
+                        "Cancel my order",
+                      )
+                    }
                   >
                     Cancel order
                   </button>

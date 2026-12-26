@@ -162,8 +162,9 @@ export function installAuth(app: Express, db: Store) {
     res.json({ ok: true });
   });
   app.get("/api/profile", (req, res) => {
-    const { email, profile } = identity(res);
-    res.json({ email, profile });
+    const { id, email, profile } = identity(res);
+    // Lets the web app tie a tab's saved chat to its owner without the raw ID.
+    res.json({ email, profile, chat_key: digest("chat:" + id).slice(0, 24) });
   });
   app.put("/api/profile", async (req, res) => {
     const user = identity(res),

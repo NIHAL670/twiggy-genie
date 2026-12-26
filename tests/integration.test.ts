@@ -600,3 +600,19 @@ test("a light meal request falls back to mild meals where no Healthy kitchen exi
   const m = await user({ city: "Mumbai" });
   expect((await m.chat("Find a light, healthy meal")).kind).toBe("suggest");
 });
+test("the chat key is stable per owner and never the account ID", async () => {
+  const read = async (token: string) =>
+    (await (await request("/api/profile", undefined, token)).json()) as {
+      chat_key: string;
+    };
+  const a = await user(),
+    b = await user();
+  const first = await read(a.token);
+  expect(first.chat_key).toMatch(/^[0-9a-f]{24}$/);
+  expect(await read(a.token)).toEqual(first);
+  expect((await read(b.token)).chat_key).not.toBe(first.chat_key);
+  const owners = await db.run<{ id: string }>(sql`SELECT id FROM users`);
+  expect(
+    owners.some((o) => o.id.replaceAll("-", "").includes(first.chat_key)),
+  ).toBe(false);
+});

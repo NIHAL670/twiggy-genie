@@ -88,3 +88,86 @@ test("creates an account and saves a profile", async ({ page }) => {
   await page.getByText("Save preferences").click();
   await expect(page.getByRole("button", { name: "Jain" })).toBeVisible();
 });
+test("a reload keeps the chat, shows dish names and still needs approval", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: /Quick bites/ }).click();
+  await page.getByRole("button", { name: "Add" }).first().click();
+  await expect(page.getByText("Order preview")).toBeVisible();
+  await page.getByLabel("Increase quantity").click();
+  const said = page.locator(".user");
+  await expect(said).toHaveCount(3);
+  await expect(page.getByLabel("Increase quantity")).toBeEnabled();
+  const before = await said.allInnerTexts();
+  expect(before[1]).toMatch(/^Add [A-Z]/);
+  expect(before[2]).toMatch(/^Change .+ to 2$/);
+  expect(before.join()).not.toMatch(/D\d{4}/);
+  await page.reload();
+  await expect(said).toHaveText(before);
+  await page.getByLabel("Message Genie").fill("review cart");
+  await page.getByLabel("Send").click();
+  const place = page.getByRole("button", { name: /Yes, place order/ });
+  await expect(place).toBeVisible();
+  await page.reload();
+  await place.click();
+  await expect(page.locator(".tracking")).toContainText("PLACED");
+  await page.reload();
+  await expect(page.locator(".tracking")).toContainText("ACCEPTED", {
+    timeout: 26000,
+  });
+  await page.getByLabel("Orders").click();
+  await page.getByRole("button", { name: "Cancel order" }).click();
+  await expect(said.last()).toHaveText("Cancel my order");
+});
+test("a saved chat is never shown to another account or a new guest", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  const start = page.getByRole("button", { name: /Sweet cravings/ });
+  await start.click();
+  await expect(page.locator(".copy")).toHaveCount(1);
+  await context.clearCookies();
+  await page.reload();
+  await expect(start).toBeEnabled();
+  await expect(page.locator(".user")).toHaveCount(0);
+  await start.click();
+  await expect(page.locator(".copy")).toHaveCount(1);
+  await page.getByLabel("Account").click();
+  await page.getByRole("button", { name: "Create an account" }).click();
+  await page.getByLabel("Email").fill(crypto.randomUUID() + "@example.test");
+  await page.getByLabel("Password").fill(crypto.randomUUID());
+  await page.getByRole("button", { name: "Sign up" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  await page.reload();
+  await expect(start).toBeEnabled();
+  await expect(page.locator(".user")).toHaveCount(0);
+});
+for (const width of [320, 360, 375, 768]) {
+  test("touch targets fit a " + width + "px screen", async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/");
+    await expect(
+      page.getByRole("button", { name: /Something spicy/ }),
+    ).toBeEnabled();
+    for (const name of [
+      "Orders",
+      "Account",
+      "Open cart",
+      "Voice input",
+      "Send",
+      "Turn readback on",
+    ]) {
+      const box = (await page.getByLabel(name, { exact: true }).boundingBox())!;
+      expect(box.width, name).toBeGreaterThanOrEqual(40);
+      expect(box.height, name).toBeGreaterThanOrEqual(40);
+      expect(box.x + box.width, name).toBeLessThanOrEqual(width);
+    }
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  });
+}

@@ -766,6 +766,42 @@ dialog .primary {
   .navlink span {
     display: none;
   }
+  /* Comfortable touch targets. Icons keep their size inside a larger button. */
+  .navlink,
+  .audio,
+  .compose button {
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+  }
+  .compose .send {
+    width: 44px;
+    height: 44px;
+  }
+  .prefs {
+    min-height: 44px;
+  }
+  .counter button {
+    width: 40px;
+    height: 40px;
+  }
+  .close {
+    width: 44px;
+    height: 44px;
+    right: 14px;
+    top: 14px;
+  }
+  /* These keep their look and layout but accept taps just outside the edge. */
+  .location,
+  .prefrow button {
+    position: relative;
+  }
+  .location::after,
+  .prefrow button::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
   .brand {
     font-size: 1.6rem;
     gap: 4px;
@@ -783,10 +819,8 @@ dialog .primary {
   }
   .avatar,
   .mobcart {
-    height: 34px;
-  }
-  .avatar {
-    width: 34px;
+    height: 40px;
+    flex-shrink: 0;
   }
   .bar {
     min-height: 56px;
@@ -812,8 +846,8 @@ dialog .primary {
     font-size: 0.84rem;
   }
   .compose {
-    padding: 8px 8px 8px 13px;
-    gap: 10px;
+    padding: 6px 6px 6px 13px;
+    gap: 4px;
   }
   .compose textarea {
     font-size: 1rem;
@@ -831,19 +865,29 @@ dialog .primary {
 }
 @media (max-width: 560px) {
   .nav {
-    gap: 10px;
-    padding: 0 13px;
+    gap: 3px;
+    padding: 0 12px;
+  }
+  .navlink {
+    width: 40px;
+  }
+  .brand {
+    flex-shrink: 0;
   }
   .location {
-    padding-left: 9px;
+    padding-left: 7px;
+    margin-left: 4px;
+    min-width: 0;
+  }
+  .location svg {
+    flex-shrink: 0;
   }
   .location b {
-    max-width: 82px;
     text-overflow: ellipsis;
     overflow: hidden;
   }
   .mobcart {
-    padding: 0 9px;
+    padding: 0 8px;
   }
   .brand {
     font-size: 1.45rem;
@@ -936,10 +980,12 @@ dialog .primary {
     font-size: 0.95rem;
   }
 }
-@media (max-width: 370px) {
-  .nav {
-    gap: 7px;
+@media (max-width: 380px) {
+  .location svg:last-child {
+    display: none;
   }
+}
+@media (max-width: 370px) {
   .location {
     border: none;
     padding: 0;
