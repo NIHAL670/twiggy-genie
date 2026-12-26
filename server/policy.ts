@@ -22,12 +22,21 @@ const aliases: Record<string, string[]> = {
     "walnut",
     "walnuts",
     "pistachio",
+    "pistachios",
   ],
   dairy: ["dairy", "milk", "lactose"],
   gluten: ["gluten", "wheat"],
   egg: ["egg", "eggs", "anda"],
   soy: ["soy", "soya", "soybean", "soybeans"],
-  shellfish: ["shellfish", "prawn", "prawns", "shrimp", "crab"],
+  shellfish: [
+    "shellfish",
+    "prawn",
+    "prawns",
+    "shrimp",
+    "shrimps",
+    "crab",
+    "crabs",
+  ],
 };
 export function normalize(allergens: string[]) {
   const result = new Set<string>();

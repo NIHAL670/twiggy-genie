@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, test, expect } from "vitest";
+import { beforeAll, afterAll, test, expect, vi } from "vitest";
 import { once } from "node:events";
 import type { Server } from "node:http";
 import { randomUUID } from "node:crypto";
@@ -432,4 +432,34 @@ test("strict and inclusive caps and allergy exclusions persist through edits", a
   await expect(
     c.call("add_to_cart", { dish_id: "D0010" }),
   ).rejects.toMatchObject({ code: "ALLERGEN_CONFLICT" });
+});
+
+test("a model outage retains the MCP trace without adding or placing", async () => {
+  const c = await user();
+  vi.stubEnv("GGUF_PATH", "");
+  vi.stubEnv("LLM_MODEL", "offline-test");
+  vi.stubEnv("LLM_API_KEY", "");
+  vi.stubEnv("LLM_BASE_URL", url + "/unavailable");
+  try {
+    const r = await c.chat("order a spicy dosa");
+    expect(r.kind).toBe("error");
+    expect(r.text).toMatch(/model is unavailable/);
+    expect(r.trace.map((t) => t.name)).toEqual(["view_cart"]);
+    expect((await c.call("view_cart", {})).items).toHaveLength(0);
+    expect(
+      (await (await request("/api/orders", undefined, c.token)).json()).orders,
+    ).toHaveLength(0);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+test("unverified allergy combinations and negative edits leave the cart untouched", async () => {
+  const c = await user();
+  expect((await c.chat("Add D0001, no peanuts and sesame")).kind).toBe(
+    "blocked",
+  );
+  expect((await c.chat("order 10 paneer biryanis")).kind).toBe("clarify");
+  expect((await c.chat("Add D0001")).cart?.items[0].quantity).toBe(1);
+  expect((await c.chat("don't remove D0001")).kind).toBe("declined");
+  expect((await c.call("view_cart", {})).total).toBe(343);
 });

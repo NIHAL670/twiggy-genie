@@ -128,6 +128,7 @@ export async function converse(config: {
       delete state.awaitingCheaper;
       const options = (
         await call("search_restaurants", {
+          ...state.search,
           ...state.limits,
           quantity,
           limit: 3,
@@ -204,6 +205,8 @@ export async function converse(config: {
         "blocked",
         "The menu cannot verify that restriction. Please check directly with the restaurant before ordering.",
       );
+    if (/\b(do not|don.t|never|dont)\s+cancel\b/.test(t))
+      return reply("declined", "I left your order unchanged.");
     if (/\b(track|status|where is|cancel order|cancel my order)\b/.test(t)) {
       const order_id =
         t.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/)?.[0] ||
@@ -286,6 +289,12 @@ export async function converse(config: {
         : cart.items.length === 1 && !explicit
           ? cart.items[0]
           : undefined;
+    if (
+      /\b(do not|don.t|never|dont|mat karo)\s+(?:remove|delete|swap|replace|cancel|change|order|add|buy)\b/.test(
+        t,
+      )
+    )
+      return reply("declined", "I left your cart unchanged.");
     if (/\b(remove|delete|hatao)\b/.test(t)) {
       if (!target) return ask("Which item should I remove?");
       return await update({ dish_id: target.id, operation: "remove" });
@@ -363,7 +372,10 @@ export async function converse(config: {
         constraints: limits,
       });
     }
-    if (explicit && /\b(do not|don.t|never|dont|mat karo)\b/.test(t))
+    if (
+      (explicit || choice) &&
+      /\b(do not|don.t|never|dont|mat karo)\b/.test(t)
+    )
       return reply("declined", "I left your cart unchanged.");
     if (
       explicit ||
@@ -387,12 +399,21 @@ export async function converse(config: {
       }
       return await update({
         dish_id: id,
-        quantity: qty ?? state.quantity ?? 1,
+        quantity: qty ?? (chosen ? state.quantity : undefined) ?? 1,
         constraints: limits,
       });
     }
     emit({ type: "planning", mode: mode() });
-    const model = await plan(turn.text);
+    let model: Awaited<ReturnType<typeof plan>>;
+    try {
+      model = await plan(turn.text);
+    } catch {
+      // Planning is read-only. Preserve the trace and never guess a fallback mutation.
+      return reply(
+        "error",
+        "I couldn’t interpret that request because the model is unavailable. Your cart hasn’t changed. Please try again.",
+      );
+    }
     usage = model?.usage;
     const parsed = model?.args;
     const meal =

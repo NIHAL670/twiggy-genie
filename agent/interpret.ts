@@ -49,7 +49,7 @@ export function slots(text: string) {
   const allergies: string[] = [];
   const a = t.replace(/\btree[ _-]?nuts?\b/g, "tree_nut");
   const excluded =
-    /\b(peanuts?|groundnuts?|walnuts?|pistachio|lactose|soybeans?|moongfali|mungfali|tree_nut|nuts?|eggs?|milk|dairy|soy|soya|shellfish|prawns?|gluten|wheat|cashews?|almonds?)\b/g;
+    /\b(peanuts?|groundnuts?|walnuts?|pistachios?|lactose|soybeans?|moongfali|mungfali|tree_nut|nuts?|eggs?|milk|dairy|soy|soya|shellfish|shrimps?|crabs?|prawns?|gluten|wheat|cashews?|almonds?)\b/g;
   for (const m of a.matchAll(excluded)) {
     const before = a.slice(0, m.index),
       after = a.slice(m.index! + m[0].length);
@@ -142,6 +142,10 @@ export function slots(text: string) {
       /\b(allergic to|allergy to|without|no)\s+(?:sesame|mustard|fish|garlic|onion|celery|coconut|tomato|mushroom|lentil|peach|corn|celery|mushrooms|tomatoes|garlic|honey|peppers)|\bvegan\b/.test(
         t,
       ) ||
+      (/\b(?:allerg\w*|without|no|exclude|avoid|bina)\b/.test(t) &&
+        /\b(sesame|mustard|celery|coconut|kiwi|lupin|sulphites?|sulfites?|honey|tomatoes?|mushrooms?|onions?|garlic)\b/.test(
+          t,
+        )) ||
       (/\ballerg/.test(t) && !allergies.length),
   };
 }
