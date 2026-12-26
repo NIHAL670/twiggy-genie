@@ -143,13 +143,11 @@ export function build(
       return;
     }
     if (err instanceof ZodError || err instanceof SyntaxError) {
-      res
-        .status(400)
-        .json({
-          code: "INVALID_INPUT",
-          message:
-            err instanceof ZodError ? err.issues[0].message : "Invalid JSON.",
-        });
+      res.status(400).json({
+        code: "INVALID_INPUT",
+        message:
+          err instanceof ZodError ? err.issues[0].message : "Invalid JSON.",
+      });
       return;
     }
     console.error(
