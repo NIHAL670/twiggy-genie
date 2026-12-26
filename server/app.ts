@@ -52,6 +52,11 @@ export function build(
   });
   app.use(express.json({ limit: "64kb" }));
   app.get("/health", async (req, res) => {
+    // Let deployment checks distinguish a healthy old instance during a rollout.
+    const commit = process.env.RENDER_GIT_COMMIT;
+    if (commit && /^[a-f0-9]{40}$/.test(commit))
+      res.set("X-Twiggy-Commit", commit);
+    res.set("Cache-Control", "no-store");
     const [row] = await db.run(sql`SELECT count(*)::int dishes FROM dishes`);
     res.status(row.dishes === 3000 ? 200 : 503).json(row);
   });

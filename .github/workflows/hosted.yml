@@ -17,6 +17,17 @@ jobs:
           node-version: 24
       - run: npm install -g pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
+      - name: Wait for the requested revision before creating any test identities
+        run: |
+          for attempt in {1..36}; do
+            if curl --fail --silent --show-error --max-time 12 -D - -o /dev/null "$BASE_URL/health" | tr -d '\r' | grep -iqx "x-twiggy-commit: $GITHUB_SHA"; then
+              echo "Serving $GITHUB_SHA"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "The requested revision is not serving traffic."
+          exit 1
       - name: Check website, authenticated tools, order consent and status stream
         run: pnpm verify:release
       - name: Check the 40 sample intents against the hosted agent
@@ -31,3 +42,10 @@ jobs:
           path: reports/evaluation.json
           if-no-files-found: warn
           retention-days: 14
+      - name: Exercise desktop and phone checkout on the public site
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm browser
+      - name: Confirm the revision did not change during testing
+        run: |
+          curl -fsS -D - -o /dev/null "$BASE_URL/health" | tr -d '\r' | grep -iqx "x-twiggy-commit: $GITHUB_SHA"

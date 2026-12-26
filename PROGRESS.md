@@ -61,3 +61,7 @@ The public [repository](https://github.com/NIHAL670/twiggy-genie) was created on
 The [Render service](https://twiggy-genie-ue8p.onrender.com) uses the existing Dockerfile and internal PostgreSQL 18. The first deployment uses commit `8be7325`. Use the [manual hosted workflow](https://github.com/NIHAL670/twiggy-genie/actions/workflows/hosted.yml) to repeat the checks from a GitHub runner. The workflow places simulated orders with fresh identities. No real merchant or payment is involved.
 
 The hosted model adapter, end-user assistant integrations, Windows launchers and actual voice hardware have not been verified here. The repository does not depend on a shared test token.
+
+The [first hosted sample run](https://github.com/NIHAL670/twiggy-genie/actions/runs/51943120530) recorded 36/40 with no detected violations. Row 3 returned a transport or evaluation error during a deployment. Rows 5, 15 and 29 had the same inventory limitations as the local runs. The hosted workflow now waits for the requested commit in the health response and checks that commit again after the browser tests. It never retries individual sample orders to improve the score.
+
+The external MCP Inspector CLI listed all eight tools and retrieved the R001 menu using a new evaluation token. The token was revoked after the check.
