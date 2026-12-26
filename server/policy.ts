@@ -135,9 +135,11 @@ export function matches(d: Dish, q: Search) {
   )
     return false;
   const query = q.query?.toLowerCase().trim() || "";
+  const words = query.split(/\s+/);
+  // One word such as "biryani" describes food. Matching it against shop names
+  // would return the desserts sold at "Biryani Express 31".
   return (
-    !query ||
-    d.restaurant_name.toLowerCase().includes(query) ||
-    query.split(/\s+/).every((t) => d.name.toLowerCase().includes(t))
+    words.every((t) => d.name.toLowerCase().includes(t)) ||
+    (words.length > 1 && d.restaurant_name.toLowerCase().includes(query))
   );
 }

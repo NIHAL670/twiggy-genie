@@ -125,7 +125,7 @@ All routes below are relative to `/api`. The POST tool equivalents accept the sa
 |---|---|
 | POST `signup`, `login`, `logout`, `guest` | Email and password of at least ten characters. Signup also needs a profile. Guest takes a profile directly. |
 | GET or PUT `profile` | Read or replace the profile, including optional street address, coordinates and memory |
-| POST `restaurants/search`, `menu`, `cart/items`, `cart` | Search, menu, mutate or view. For cart writes use `operation` of add, set, remove, swap or switch. A swap identifies the old line with `replace_dish_id`. |
+| POST `restaurants/search`, `menu`, `cart/items`, `cart` | Search, menu, mutate or view. For cart writes use `operation` of add, set, remove, swap, switch or clear. Every operation except clear needs a `dish_id`. A swap identifies the old line with `replace_dish_id`. |
 | GET `restaurants/:id/menu`, `cart`, `orders` | Read a menu, cart or recent orders |
 | POST `orders/preview`, `orders/place`, `orders/track`, `orders/cancel` | The same validation, transaction and ownership rules as the MCP tools |
 | POST `chat` | Send `{"text":"Find a dosa"}`. Optional UUID `id` deduplicates turns. An approval button submits the displayed step UUID. Streamed NDJSON carries tool, result, delta and done events. |

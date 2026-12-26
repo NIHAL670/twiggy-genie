@@ -488,3 +488,115 @@ test("unverified allergy combinations and negative edits leave the cart untouche
   expect((await c.chat("don't remove D0001")).kind).toBe("declined");
   expect((await c.call("view_cart", {})).total).toBe(343);
 });
+test("a food word matches dishes, never the shop it happens to be sold in", async () => {
+  const c = await user({ allergens: ["peanut"], budget: 500 });
+  expect(
+    (await c.call("search_restaurants", { query: "biryani" })).total_matches,
+  ).toBe(0);
+  const missing = await c.chat("biryani chahiye");
+  expect(missing.kind).toBe("alternative");
+  expect(missing.choices).toHaveLength(1);
+  expect(missing.choices![0].name).not.toMatch(/rasmalai|jamun|custard/i);
+  // Stocked or not, the reply must not blame the allergy for a missing dish.
+  expect(missing.text).toMatch(/Filters applied: veg, no peanut, up to ₹500/);
+  expect((await c.call("view_cart", {})).items).toHaveLength(0);
+  const shop = await c.call("search_restaurants", { query: "biryani express" });
+  expect(shop.dishes.length).toBeGreaterThan(0);
+  expect(
+    shop.dishes.every((d) => d.restaurant_name.startsWith("Biryani Express")),
+  ).toBe(true);
+  const m = await user({ city: "Mumbai" });
+  const found = await m.call("search_restaurants", { query: "biryani" });
+  expect(found.dishes.length).toBeGreaterThan(0);
+  expect(found.dishes.every((d) => /biryani/i.test(d.name))).toBe(true);
+});
+test("the latest budget replaces an earlier one without loosening anything else", async () => {
+  const c = await user({ allergens: ["peanut"], budget: 500 });
+  await c.chat("Suggest a dessert under ₹200");
+  const next = await c.chat("paneer under 450");
+  expect(next.choices!.some((d) => d.price > 200)).toBe(true);
+  expect(next.choices!.every((d) => d.price < 450)).toBe(true);
+  const raised = await c.chat("paneer under 5000");
+  expect(raised.choices!.every((d) => d.price <= 500)).toBe(true);
+  const e = await user({ budget: 500 });
+  await e.chat("show snacks with no dairy under 200");
+  const safe = await e.chat("show snacks under 450");
+  expect(safe.choices!.length).toBeGreaterThan(0);
+  expect(safe.choices!.some((d) => d.allergens.includes("dairy"))).toBe(false);
+  // A limit already bound to the cart still holds.
+  const b = await user();
+  await b.chat("order something spicy under ₹300 in 30 minutes");
+  expect((await b.chat("make it two under 900")).kind).toBe("blocked");
+  expect((await b.call("view_cart", {})).total).toBe(272);
+});
+test("the cart is cleared on request and only on request", async () => {
+  const c = await user();
+  for (const text of [
+    "cart khali karo",
+    "Cart khaali kar do!",
+    "empty cart",
+    "Clear my cart.",
+    "remove everything",
+    "sab hata do",
+  ]) {
+    await c.chat("Add D0001");
+    await c.chat("Add D0005");
+    const cleared = await c.chat(text);
+    expect(cleared.kind, text).toBe("removed");
+    expect(cleared.cart?.items, text).toHaveLength(0);
+  }
+  expect((await c.chat("empty cart")).text).toMatch(/already empty/);
+  await c.chat("Add D0001");
+  for (const text of [
+    "cart khali mat karo",
+    "don't clear my cart",
+    "is my cart empty?",
+    "cart khali hai kya",
+  ]) {
+    await c.chat(text);
+    expect((await c.call("view_cart", {})).items, text).toHaveLength(1);
+  }
+  try {
+    await db.run(sql`UPDATE restaurants SET is_open=false WHERE id='R001'`);
+    expect((await c.chat("cart khali karo")).kind).toBe("removed");
+  } finally {
+    await db.run(sql`UPDATE restaurants SET is_open=true WHERE id='R001'`);
+  }
+  await expect(c.call("add_to_cart", {})).rejects.toMatchObject({
+    code: "INVALID_INPUT",
+  });
+});
+test("Hinglish order tracking never cancels, and nonsense is not a craving", async () => {
+  const c = await user();
+  expect((await c.chat("mera order kahan hai")).text).toMatch(/No matching/);
+  const p = await c.chat("Add D0001");
+  const { order } = await c.chat("yes", p.approval!.step);
+  for (const text of [
+    "mera order kahan hai",
+    "order kab tak aayega?",
+    "where's my order",
+    "mera order kahan hai, cancel mat karna",
+  ]) {
+    const r = await c.chat(text);
+    expect(r.kind, text).toBe("status");
+    expect(r.order?.order_id, text).toBe(order!.order_id);
+    expect(r.order?.status, text).not.toBe("CANCELLED");
+  }
+  expect((await c.chat("khana kahan se order karu")).kind).not.toBe("status");
+  expect((await c.chat("asdfgh qwerty")).text).toMatch(/didn’t understand/);
+  expect((await c.chat("something nice")).text).toMatch(/spicy or mild/);
+  expect((await c.chat("cancel my order")).order?.status).toBe("CANCELLED");
+});
+test("a light meal request falls back to mild meals where no Healthy kitchen exists", async () => {
+  const c = await user({ allergens: ["peanut"], budget: 500 });
+  const r = await c.chat("Find a light, healthy meal");
+  expect(r.kind).toBe("alternative");
+  expect(r.choices).toHaveLength(3);
+  expect(r.choices!.every((d) => d.spice_level <= 2)).toBe(true);
+  expect(
+    r.choices!.some((d) => /rasmalai|jamun|custard|brownie/i.test(d.name)),
+  ).toBe(false);
+  expect((await c.chat("yes")).cart?.items[0].id).toBe(r.choices![0].id);
+  const m = await user({ city: "Mumbai" });
+  expect((await m.chat("Find a light, healthy meal")).kind).toBe("suggest");
+});

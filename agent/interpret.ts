@@ -3,6 +3,24 @@ export const yes =
   /^(?:yes|yep|yeah|confirm|confirm order|place it|go ahead|haan|ha|han|हाँ|yes please|yes confirm)[.! ]*$/i;
 export const no =
   /^(?:no|nope|decline|nah|nahi|nahin|cancel|नहीं|stop|no thanks)[.! ]*$/i;
+// These patterns are anchored so questions and refusals, such as "is my cart
+// empty?" or "cart khali mat karo", never clear anything.
+const emptyCart = [
+  /^(?:please |pls )?(?:empty|clear|reset)(?: (?:my|the|whole|entire))* (?:cart|bag|basket)(?: please)?$/,
+  /^(?:(?:please|pls|mera|meri|poora|pura|puri) )*(?:cart|bag|basket)(?: ko)? (?:khali|khaali|saaf|empty|clear)(?: (?:karo|kardo|kar do|kar de|kar dijiye|kijiye))?(?: (?:please|pls|na|bhai|yaar))*$/,
+  /^(?:please |pls )?(?:remove|delete) (?:everything|all(?: items)?)(?: from (?:my |the )?(?:cart|bag|basket))?$/,
+  /^(?:sab|sab kuch|saara|sara)(?: items?)? (?:hatao|hata do|hatado|remove karo|remove kar do)$/,
+];
+export const clearsCart = (t: string) => {
+  const plain = t.replace(/[.!।]+$/, "").trim();
+  return emptyCart.some((x) => x.test(plain));
+};
+// "khana kahan se order karu" asks where to buy, so "kahan se" is not tracking.
+export const asksForOrder = (t: string) =>
+  /\b(?:order|delivery|khana)\b/.test(t) &&
+  /\b(?:(?:kahan|kahaan|kaha|kidhar)\b(?! se\b)|where.?s\b|kab (?:tak )?(?:aayega|aayegi|ayega|ayegi|aaega|milega|milegi|pahunchega|pahuchega)\b)/.test(
+    t,
+  );
 const words: Record<string, number> = {
   one: 1,
   two: 2,

@@ -11,7 +11,14 @@ import type {
   Search,
 } from "../server/contract";
 import { connect, Rejected } from "./client";
-import { yes, no, slots, cuisines } from "./interpret";
+import {
+  yes,
+  no,
+  slots,
+  cuisines,
+  clearsCart,
+  asksForOrder,
+} from "./interpret";
 import { mode, plan, type Usage } from "./model";
 export type State = {
   pending?: { id: string; step: string; proof?: string; expires: string };
@@ -207,13 +214,25 @@ export async function converse(config: {
       );
     if (/\b(do not|don.t|never|dont)\s+cancel\b/.test(t))
       return reply("declined", "I left your order unchanged.");
-    if (/\b(track|status|where is|cancel order|cancel my order)\b/.test(t)) {
+    if (clearsCart(t)) {
+      delete state.switchTo;
+      if (!cart.items.length)
+        return reply("cart", "Your cart is already empty.");
+      return await update({ operation: "clear" });
+    }
+    const tracking = asksForOrder(t);
+    if (
+      tracking ||
+      /\b(track|status|where is|cancel order|cancel my order)\b/.test(t)
+    ) {
+      // "mera order kahan hai, cancel mat karna" must only ever read.
+      const cancel = !tracking && t.includes("cancel");
       const order_id =
         t.match(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/)?.[0] ||
         state.last;
-      if (t.includes("cancel") && !order_id)
+      if (cancel && !order_id)
         return ask("Which order should I cancel? Choose one from Orders.");
-      const order = t.includes("cancel")
+      const order = cancel
         ? await call("cancel_order", { order_id: order_id! })
         : await call("track_order", { order_id });
       return reply(
@@ -269,13 +288,16 @@ export async function converse(config: {
     const diets = ["jain", "veg", "eggetarian", "nonveg"] as const;
     const stricter = (a?: number, b?: number) =>
       a == null ? b : b == null ? a : Math.min(a, b);
+    // The latest stated budget or deadline wins for a search. Diet and allergy
+    // limits only ever tighten, and the server still enforces the profile budget
+    // and any limit already bound to the cart.
     const limits = (state.limits = {
       diet: diets.find((d) => d === prior.diet || d === l.diet),
       allergens: [
         ...new Set([...(prior.allergens || []), ...(l.allergens || [])]),
       ],
-      max_total: stricter(prior.max_total, l.max_total),
-      max_eta_minutes: stricter(prior.max_eta_minutes, l.max_eta_minutes),
+      max_total: l.max_total ?? prior.max_total,
+      max_eta_minutes: l.max_eta_minutes ?? prior.max_eta_minutes,
     });
     const explicit = t.match(/\bd\d{4}\b/)?.[0].toUpperCase();
     const targets = cart.items.filter((i) =>
@@ -290,7 +312,7 @@ export async function converse(config: {
           ? cart.items[0]
           : undefined;
     if (
-      /\b(do not|don.t|never|dont|mat karo)\s+(?:remove|delete|swap|replace|cancel|change|order|add|buy)\b/.test(
+      /\b(do not|don.t|never|dont|mat karo)\s+(?:remove|delete|swap|replace|cancel|change|order|add|buy|clear|empty)\b/.test(
         t,
       )
     )
@@ -453,7 +475,13 @@ export async function converse(config: {
         return ask("Which dish or cuisine sounds good?");
     }
     if (!Object.keys(s).length && !Object.keys(l).length && !meal)
-      return ask("Would you prefer something spicy or mild?");
+      return ask(
+        /\b(hungry|bhook|bhookh|bhukh|something|nice|good|tasty|order|eat|craving|surprise|suggest)\b/.test(
+          t,
+        )
+          ? "Would you prefer something spicy or mild?"
+          : "Sorry, I didn’t understand that. Name a dish, cuisine or budget, or say “where is my order” or “clear my cart”. What would you like?",
+      );
     const quantity = qty ?? 1;
     const search: Search = { ...s, ...limits, quantity, limit: 6 };
     state.search = search;
@@ -492,11 +520,31 @@ export async function converse(config: {
             profile.city +
             ". Which restaurant did you mean?",
         );
-      const reason = [...profile.allergens, ...(limits.allergens || [])].find(
-        (a) => /egg|soy|shellfish|tree_nut|peanut/.test(a),
+      // Search cannot tell an unstocked dish from a filtered one, so list the
+      // active filters without blaming any of them.
+      const cap = stricter(profile.budget ?? undefined, limits.max_total);
+      const diet = diets.find((d) => d === profile.diet || d === limits.diet);
+      const avoided = new Set(
+        [...profile.allergens, ...(limits.allergens || [])].map((a) =>
+          a.replace("_", " ").replace(/s$/, ""),
+        ),
       );
-      const subject = s.query || s.cuisine || "meal";
-      const notice = `No eligible ${subject} found in ${profile.city}${reason ? " with your " + reason.replace("_", " ") + " restriction" : ""}.`;
+      const filters = [
+        ...(diet && diet !== "nonveg" ? [diet] : []),
+        ...[...avoided].map((a) => "no " + a),
+        ...(cap != null ? ["up to ₹" + cap] : []),
+        ...(limits.max_eta_minutes != null
+          ? ["within " + limits.max_eta_minutes + " min"]
+          : []),
+      ];
+      const subject =
+        s.query ||
+        (s.cuisine === "Desserts"
+          ? "desserts"
+          : s.cuisine
+            ? s.cuisine + " dishes"
+            : "meal");
+      const notice = `No eligible ${subject} found in ${profile.city}.${filters.length ? " Filters applied: " + filters.join(", ") + "." : ""}`;
       if (quantity > 1) {
         const alternatives = await call("search_restaurants", {
           ...limits,
@@ -514,17 +562,39 @@ export async function converse(config: {
             " Should I find a different meal?",
         );
       }
+      // Keep the requested spice level when only the dish or cuisine is missing,
+      // and offer a dessert only to someone who asked for one.
+      const found = await call("search_restaurants", {
+        ...limits,
+        ...(s.query || s.cuisine
+          ? { min_spice: s.min_spice, max_spice: s.max_spice }
+          : {}),
+        limit: 60,
+      });
+      const wantsDessert =
+        s.cuisine === "Desserts" ||
+        /rasmalai|gulab jamun|custard|brownie|chikki|ice cream/.test(
+          s.query || "",
+        );
+      const sweets = new Set(
+        found.restaurants
+          .filter((r) => r.cuisine === "Desserts")
+          .map((r) => r.id),
+      );
+      const meals = found.dishes.filter((d) => !sweets.has(d.restaurant_id));
       const alternative = (
-        await call("search_restaurants", { ...limits, limit: 1 })
-      ).dishes;
+        wantsDessert || !meals.length ? found.dishes : meals
+      ).slice(0, s.query ? 1 : 3);
       state.options = alternative;
       state.alternative = alternative[0]?.id;
       return reply(
         "alternative",
         notice +
-          (alternative.length
-            ? " Would you like this alternative instead?"
-            : " Would you like to change the search?"),
+          (alternative.length > 1
+            ? " Here are some other picks. Should I add the first one?"
+            : alternative.length
+              ? " Would you like this alternative instead?"
+              : " Would you like to change the search?"),
         { choices: alternative },
       );
     }

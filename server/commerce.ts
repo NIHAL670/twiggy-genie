@@ -184,6 +184,13 @@ async function quote(
 }
 function change(c: Basket, a: Input<"add_to_cart">) {
   const op = a.operation ?? "add";
+  if (op === "clear") {
+    c.lines = [];
+    c.limits = {};
+    c.version++;
+    return;
+  }
+  ensure(a.dish_id, "INVALID_INPUT", "Choose a dish first.", 400);
   if (op === "switch") {
     c.lines = [];
     c.limits = {};

@@ -121,9 +121,11 @@ const search = z.strictObject({
 });
 export type Search = z.infer<typeof search>;
 const mutation = z.strictObject({
-  dish_id: did,
+  dish_id: did.optional(),
   quantity: quantity.optional(),
-  operation: z.enum(["add", "set", "remove", "swap", "switch"]).optional(),
+  operation: z
+    .enum(["add", "set", "remove", "swap", "switch", "clear"])
+    .optional(),
   replace_dish_id: did.optional(),
   constraints: limits.optional(),
   expected_version: z.int().nonnegative().optional(),
@@ -160,7 +162,7 @@ function tool<I extends z.ZodObject, O extends z.ZodObject>(
 }
 export const tools = {
   search_restaurants: tool(
-    "Search open local restaurants. Filters must match the same eligible dish. All prices are INR. max_price is per unit, max_total covers quantity. ETA is in minutes.",
+    "Search open local restaurants. Filters must match the same eligible dish. All prices are INR. max_price is per unit, max_total covers quantity. ETA is in minutes. query matches dish names, or a restaurant name of two or more words.",
     search,
     z.object({
       restaurants: z.array(restaurant.extend({ dishes: z.array(dish) })),
@@ -175,7 +177,7 @@ export const tools = {
     z.object({ restaurant, dishes: z.array(dish) }),
   ),
   add_to_cart: tool(
-    "Add a dish or set quantity, remove, swap (replace_dish_id identifies old line), or switch restaurants with permission. Bind stricter constraints. Returns the whole cart.",
+    "Add a dish or set quantity, remove, swap (replace_dish_id identifies old line), or switch restaurants with permission. clear empties the cart and is the only operation without dish_id. Bind stricter constraints. Returns the whole cart.",
     mutation,
     cart,
   ),
